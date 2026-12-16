@@ -18,6 +18,8 @@ cd 3D-Drucker-Cloud && ./install.sh
 ```
 *Wechselt in den Projektordner und startet das Installationsskript. Es legt `.env` und den Ordner `data/` an, baut das Docker-Image, startet den Dienst im Hintergrund und zeigt dir am Ende das Passwort. Es fragt nach nichts.*
 
+Eine ausführliche Schritt-für-Schritt-Anleitung steht in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
 Danach im Browser öffnen: `http://<Adresse-des-Servers>:8080` und mit dem angezeigten Passwort anmelden.
 
 Das Skript kannst du jederzeit erneut ausführen, um zu aktualisieren (`git pull` vorher). Deine Daten in `data/` bleiben erhalten.
