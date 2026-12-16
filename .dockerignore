@@ -1,0 +1,8 @@
+data
+.git
+.github
+docs
+demo
+**/__pycache__
+**/tests
+.env

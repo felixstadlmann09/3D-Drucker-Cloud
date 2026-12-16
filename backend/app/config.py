@@ -1,0 +1,20 @@
+"""Einstellungen aus Umgebungsvariablen. Alles hat einen sinnvollen Standard."""
+import os
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+FILES_DIR = DATA_DIR / "files"
+DB_PATH = DATA_DIR / "drucker-cloud.sqlite3"
+FRONTEND_DIR = Path(os.environ.get("FRONTEND_DIR", Path(__file__).resolve().parents[2] / "frontend"))
+# "on" = Anmeldung nötig (Standard). "off" nur für ein vollständig abgeschottetes Heimnetz.
+AUTH = os.environ.get("DRUCKER_CLOUD_AUTH", "on").lower() != "off"
+# Optional: festes Passwort. Leer = beim ersten Start wird eins erzeugt.
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "500"))
+POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "3"))
+# Nur für Tests: Simulator schneller laufen lassen (Faktor).
+SIM_SPEEDUP = float(os.environ.get("SIM_SPEEDUP", "30"))
+# Optionaler Cloud-Slicer-Dienst (Etappe 7), leer = nicht eingerichtet.
+SLICER_URL = os.environ.get("SLICER_URL", "")
+# Cookie nur über HTTPS senden? Im Heimnetz meist HTTP, daher aus.
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "off").lower() == "on"

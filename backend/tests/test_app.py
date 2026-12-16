@@ -1,0 +1,152 @@
+import asyncio
+import time
+
+from app import db, guard, service
+from conftest import GCODE
+
+
+def run(coro):
+    return asyncio.get_event_loop_policy().new_event_loop().run_until_complete(coro)
+
+
+def test_anmeldung_noetig(client):
+    client.cookies.clear()
+    assert client.get("/v1/printers").status_code == 401
+    assert client.post("/v1/login", json={"password": "falsch"}).status_code == 401
+    assert client.get("/v1/session").json()["logged_in"] is False
+    assert client.post("/v1/login", json={"password": "testpasswort"}).status_code == 200
+    assert client.get("/v1/printers").status_code == 200
+
+
+def test_bambu_gesperrt(api):
+    for body in ({"name": "Bambu Lab P1S", "link": "Moonraker", "addr": "x.local"},
+                 {"name": "Drucker", "link": "Moonraker", "addr": "bambu.local"},
+                 {"name": "Drucker", "link": "Moonraker", "addr": "192.168.0.5:8883"},
+                 {"name": "Mein X1C", "link": "Datei"}):
+        r = api.post("/v1/printers", json=body)
+        assert r.status_code == 422 and r.json()["detail"] == guard.MESSAGE, body
+    assert guard.check_static("Voron X1", "", "Moonraker") == ""  # keine falsche Sperre
+    assert "bambu" in guard.MESSAGE.lower()
+    assert guard.check_response("{'hostname': 'BambuLab'}") == guard.MESSAGE
+
+
+def test_druck_komplett_im_simulator(api):
+    r = api.post("/v1/printers", json={"name": "Creality K1 Max", "short": "K1 Max", "link": "Simulator"})
+    assert r.status_code == 201
+    pid = r.json()["id"]
+    assert len(api.get("/v1/care").json()) >= 3
+
+    # Material anlegen und einlegen
+    m = api.post("/v1/materials", json={"material": "PETG", "brand": "Prusament", "color_name": "Orange", "color": "#F0743A", "total": 1000, "left": 412}).json()
+    assert api.post(f"/v1/materials/{m['id']}/assign", json={"at_type": "printer", "at_id": pid}).status_code == 200
+
+    # Datei hochladen: Zuordnung zum Drucker aus dem G-Code
+    f = api.post("/v1/files", files={"file": ("Gehaeuse.gcode", GCODE)}).json()
+    assert f["printer_id"] == pid and f["secs"] == 3723 and f["grams"] == 12.5 and f["layers"] == 220 and f["material"] == "PETG"
+    chk = api.get(f"/v1/files/{f['id']}/check").json()
+    assert chk["ok"] and "412" in chk["text"] and "Drucker eingelegt" in chk["text"]
+
+    # Einreihen, Reihenfolge, Start
+    q1 = api.post("/v1/queue", json={"file_id": f["id"], "printer_id": pid}).json()["id"]
+    q2 = api.post("/v1/queue", json={"file_id": f["id"], "printer_id": pid}).json()["id"]
+    api.post(f"/v1/queue/{q2}/move", json={"dir": -1})
+    assert [i["id"] for i in api.get("/v1/queue").json()[0]["items"]] == [q2, q1]
+    api.delete(f"/v1/queue/{q2}")
+    assert api.post(f"/v1/printers/{pid}/start-next").status_code == 200
+
+    # Pause, Fortsetzen
+    run(service.poll_all())
+    assert api.post(f"/v1/printers/{pid}/start", json={"file_id": f["id"]}).status_code == 409  # läuft schon
+    assert api.post(f"/v1/printers/{pid}/pause").status_code == 200
+    assert api.get("/v1/printers").json()[0]["live"]["state"] == "paused"
+    api.post(f"/v1/printers/{pid}/resume")
+    assert api.delete(f"/v1/printers/{pid}").status_code == 409  # druckt noch
+
+    # bis zum Ende laufen lassen
+    for _ in range(60):
+        time.sleep(0.05)
+        run(service.poll_all())
+        if service.LIVE[pid]["state"] == "done": break
+    run(service.poll_all())
+    assert service.LIVE[pid]["state"] == "done"
+    h = api.get("/v1/history").json()
+    assert h[0]["ok"] == 1 and h[0]["file_name"] == "Gehaeuse.gcode"
+    assert abs(db.one("SELECT left FROM materials WHERE id=?", (m["id"],))["left"] - (412 - 12.5)) < 0.01
+    assert db.one("SELECT hours FROM printers WHERE id=?", (pid,))["hours"] > 0
+    assert api.post(f"/v1/printers/{pid}/clear").status_code == 200
+    assert api.get("/v1/printers").json()[0]["live"]["state"] == "idle"
+    # nur einmal im Verlauf
+    run(service.poll_all()); run(service.poll_all())
+    assert len(api.get("/v1/history").json()) == 1
+
+
+def test_abbruch_wird_verbucht(api):
+    pid = api.get("/v1/printers").json()[0]["id"]
+    f = api.post("/v1/files", files={"file": ("Zwei.gcode", GCODE)}).json()
+    api.post(f"/v1/printers/{pid}/start", json={"file_id": f["id"]})
+    assert api.post(f"/v1/printers/{pid}/cancel").status_code == 200
+    run(service.poll_all())
+    assert api.get("/v1/history").json()[0]["ok"] == 0
+
+
+def test_octoprint_schnittstelle(client):
+    client.cookies.clear()
+    assert client.get("/api/version").status_code == 401
+    key = db.get_setting("api_key")
+    h = {"X-Api-Key": key}
+    v = client.get("/api/version", headers=h).json()
+    assert "OctoPrint" in v["text"]
+    r = client.post("/api/files/local", headers=h, files={"file": ("Testteil.gcode", GCODE)}, data={"print": "true"})
+    assert r.status_code == 201 and r.json()["files"]["local"]["name"] == "Testteil.gcode"
+    assert client.post("/api/files/local", headers={"X-Api-Key": "falsch"}, files={"file": ("a.gcode", GCODE)}).status_code == 401
+    assert db.one("SELECT 1 AS x FROM files WHERE name='Testteil.gcode'")
+
+
+def test_upload_regeln(api):
+    assert api.post("/v1/files", files={"file": ("virus.exe", b"x")}).status_code == 422
+    r = api.post("/v1/files", files={"file": ("../../etc/passwd.gcode", b"G28\n")})
+    assert r.status_code == 201 and "/" not in r.json()["name"]
+    pid = api.post("/v1/printers", json={"name": "Saturn Resin", "kind": "resin", "link": "Datei"}).json()["id"]
+    rf = api.post("/v1/files", files={"file": ("Turm.ctb", b"\x00" * 64)}).json()
+    assert rf["kind"] == "resin" and rf["secs"] is None
+    # Resin-Datei nie auf Filament-Drucker
+    fid = api.get("/v1/printers").json()[0]["id"]
+    assert api.post("/v1/queue", json={"file_id": rf["id"], "printer_id": fid}).status_code == 422
+    # Dateiweg: keine Live-Steuerung, ehrliche Meldung
+    r = api.post(f"/v1/printers/{pid}/start", json={"file_id": rf["id"]})
+    assert r.status_code == 409 or r.status_code == 502
+
+
+def test_material_waage_wartung(api):
+    r = api.post("/v1/materials", json={"kind": "resin", "material": "Standard-Resin", "color_name": "Grau", "color": "#A9B0B5", "total": 1000, "left": 720, "tare": 120}).json()
+    assert api.post(f"/v1/materials/{r['id']}/assign", json={"at_type": "dryer", "at_id": 1}).status_code == 422  # Resin nie in den Trockner
+    api.cookies.clear()  # der ESP32 hat keine Sitzung, nur den Schlüssel
+    assert api.post("/v1/scale/reading", json={"grams": 1220}).status_code == 401
+    assert api.post("/v1/scale/reading", json={"grams": 1220}, headers={"X-Api-Key": "falsch"}).status_code == 401
+    assert api.post("/v1/scale/reading", json={"grams": 1220}, headers={"X-Api-Key": db.get_setting("api_key")}).status_code == 200
+    api.post("/v1/login", json={"password": "testpasswort"})
+    w = api.post(f"/v1/materials/{r['id']}/weigh", json={}).json()
+    assert w["left"] == 1000 and w["weighed"]  # (1220-120)/1,1 = 1000 ml
+    d = api.post("/v1/dryers", json={"name": "Trockenbox", "temp": 50}).json()
+    pm = api.post("/v1/materials", json={"material": "PLA", "color_name": "Blau"}).json()
+    assert api.post(f"/v1/materials/{pm['id']}/assign", json={"at_type": "dryer", "at_id": d["id"]}).status_code == 200
+    api.delete(f"/v1/dryers/{d['id']}")
+    assert db.one("SELECT at_type FROM materials WHERE id=?", (pm["id"],))["at_type"] == ""
+    part = api.post("/v1/parts", json={"name": "Düse", "n": 2, "min_n": 1}).json()
+    pid = api.get("/v1/printers").json()[0]["id"]
+    c = api.post("/v1/care", json={"name": "Düse tauschen", "printer_id": pid, "every": 100, "part_id": part["id"]}).json()
+    api.post(f"/v1/care/{c['id']}/done")
+    assert db.one("SELECT n FROM parts WHERE id=?", (part["id"],))["n"] == 1
+    assert "todos" in api.get("/v1/overview").json()
+
+
+def test_drucker_loeschen_raeumt_auf(api):
+    pid = api.post("/v1/printers", json={"name": "Weg damit", "link": "Simulator"}).json()["id"]
+    assert api.delete(f"/v1/printers/{pid}").status_code == 200
+    assert not db.q("SELECT 1 FROM care WHERE printer_id=?", (pid,))
+    assert api.delete("/v1/printers/99999").status_code == 404
+
+
+def test_status_sofort_nach_anlegen(api):
+    r = api.post("/v1/printers", json={"name": "Frisch", "link": "Simulator"}).json()
+    assert r["live"]["state"] == "idle"  # nicht "offline, noch keine Daten"

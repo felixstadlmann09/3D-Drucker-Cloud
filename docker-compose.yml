@@ -1,0 +1,27 @@
+# Drucker-Cloud: alles auf dem eigenen Server, nichts geht ins Internet.
+# Starten:  docker compose up -d --build
+name: drucker-cloud
+
+services:
+  drucker-cloud:
+    build: .
+    image: drucker-cloud:latest
+    container_name: drucker-cloud
+    restart: unless-stopped            # startet nach Neustart des Servers von selbst wieder
+    ports:
+      - "${PORT:-8080}:8080"           # Port am Server : Port im Container. Im Heimnetz erreichbar, nie ins Internet stellen.
+    volumes:
+      - ./data:/data                   # Datenbank und hochgeladene Dateien liegen hier (bleibt bei Updates erhalten)
+    environment:
+      TZ: "${TZ:-Europe/Vienna}"       # Zeitzone für Uhrzeiten und Logs
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"  # leer = beim ersten Start wird ein Passwort erzeugt
+      DRUCKER_CLOUD_AUTH: "${DRUCKER_CLOUD_AUTH:-on}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-500}"
+    # Der Container braucht keine Sonderrechte:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+
+  # Etappe 7 (noch nicht fertig): Cloud-Slicer mit OrcaSlicer ohne Fenster.
+  # Bis dahin slict man auf dem Computer und sendet direkt oder lädt die Datei hoch.

@@ -1,0 +1,601 @@
+"""Eigene Schnittstelle der Oberfläche (Präfix /v1). Alles außer Anmeldung braucht eine Sitzung."""
+import os
+import time
+import uuid
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from . import auth, config, db, gcodemeta, guard, service
+from .adapters import AdapterError
+
+public = APIRouter(prefix="/v1")
+router = APIRouter(prefix="/v1", dependencies=[Depends(auth.require_user)])
+key_router = APIRouter(prefix="/v1")  # Waage: Schlüssel oder Sitzung
+
+
+def not_found(x, what="Eintrag"):
+    if not x: raise HTTPException(404, f"{what} nicht gefunden.")
+    return x
+
+
+# ───────────── Anmeldung ─────────────
+class Login(BaseModel):
+    password: str
+
+
+@public.get("/session")
+def session(request: Request):
+    return {"auth_required": config.AUTH, "logged_in": (not config.AUTH) or auth.valid_session(request.cookies.get(auth.COOKIE))}
+
+
+@public.post("/login")
+def login(body: Login, request: Request, response: Response):
+    token = auth.login(body.password, request.client.host if request.client else "?")
+    response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax", secure=config.COOKIE_SECURE, max_age=auth.SESSION_SECONDS)
+    return {"ok": True}
+
+
+@public.post("/logout")
+def logout(request: Request, response: Response):
+    auth.logout(request.cookies.get(auth.COOKIE, ""))
+    response.delete_cookie(auth.COOKIE)
+    return {"ok": True}
+
+
+# ───────────── Drucker ─────────────
+class PrinterIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["fdm", "resin"] = "fdm"
+    link: Literal["Moonraker", "OctoPrint", "PrusaLink", "Anycubic", "Creality", "Elegoo", "Datei", "Simulator"] = "Moonraker"
+    addr: str = Field("", max_length=200)
+    cam: str = Field("", max_length=300)
+    api_key: str = Field("", max_length=200)
+    short: str = Field("", max_length=40)
+    bed_x: float = 220
+    bed_y: float = 220
+    bed_z: float = 250
+
+
+def printer_out(p: dict) -> dict:
+    st = service.view(p["id"])
+    r = service.RUN.get(p["id"]) or {}
+    nxt = db.one("SELECT q.id, f.name FROM queue q JOIN files f ON f.id=q.file_id WHERE q.printer_id=? ORDER BY q.pos,q.id LIMIT 1", (p["id"],))
+    return {**{k: p[k] for k in ("id", "name", "short", "kind", "link", "addr", "cam", "hours", "bed_x", "bed_y", "bed_z")},
+            "has_key": bool(p["api_key"]), "live": st, "started": r.get("started"), "next": nxt,
+            "materials": [{"id": m["id"], "material": m["material"], "color_name": m["color_name"]}
+                          for m in db.q("SELECT * FROM materials WHERE at_type='printer' AND at_id=?", (p["id"],))]}
+
+
+@router.get("/printers")
+def printers():
+    return [printer_out(p) for p in db.q("SELECT * FROM printers ORDER BY id")]
+
+
+async def _guard(d: PrinterIn, api_key: str):
+    msg = guard.check_static(d.name, d.addr, d.link, d.cam) or await service.probe(d.link, d.addr, api_key)
+    if msg: raise HTTPException(422, msg)
+
+
+@router.post("/printers", status_code=201)
+async def printer_add(d: PrinterIn):
+    await _guard(d, d.api_key)
+    if d.link not in ("Simulator", "Datei", "Anycubic", "Creality", "Elegoo") and not d.addr.strip():
+        raise HTTPException(422, "Adresse im Heimnetz fehlt.")
+    name = d.name.strip()
+    pid = db.run("INSERT INTO printers(name,short,kind,link,addr,cam,api_key,bed_x,bed_y,bed_z,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), d.api_key, d.bed_x, d.bed_y, d.bed_z, time.time()))
+    items = ([("FEP-Folie prüfen oder tauschen", 80, "care"), ("Resinwanne reinigen", 40, "care"), ("Z-Achse schmieren", 200, "care"),
+              ("Belichtungszeit kalibrieren (Testdruck)", 100, "cal"), ("Bauplatte nivellieren", 150, "cal")] if d.kind == "resin" else
+             [("Druckplatte gründlich reinigen", 50, "care"), ("Düse prüfen oder tauschen", 300, "care"), ("Druckbett kalibrieren (Z-Offset)", 150, "cal")])
+    for n, ev, kind in items:
+        db.run("INSERT INTO care(name,printer_id,every,since,last,kind) VALUES(?,?,?,?,?,?)", (n, pid, ev, 0, time.time(), kind))
+    db.log_event(f"{name} hinzugefügt")
+    await service.poll_printer(service.printer(pid))  # sofort Status holen, nicht erst nach ein paar Sekunden
+    return printer_out(service.printer(pid))
+
+
+@router.put("/printers/{pid}")
+async def printer_edit(pid: int, d: PrinterIn):
+    p = not_found(service.printer(pid), "Drucker")
+    key = d.api_key or p["api_key"]
+    await _guard(d, key)
+    db.run("UPDATE printers SET name=?,short=?,link=?,addr=?,cam=?,api_key=?,bed_x=?,bed_y=?,bed_z=? WHERE id=?",
+           (d.name.strip(), (d.short or d.name).strip(), d.link, d.addr.strip(), d.cam.strip(), key, d.bed_x, d.bed_y, d.bed_z, pid))
+    await service.poll_printer(service.printer(pid))
+    return printer_out(service.printer(pid))
+
+
+@router.delete("/printers/{pid}")
+def printer_del(pid: int):
+    p = not_found(service.printer(pid), "Drucker")
+    if service.view(pid).get("state") in service.BUSY:
+        raise HTTPException(409, "Der Drucker arbeitet noch. Brich den Druck zuerst ab.")
+    with db.tx() as c:
+        for t in ("queue", "care"):
+            c.execute(f"DELETE FROM {t} WHERE printer_id=?", (pid,))
+        c.execute("UPDATE files SET printer_id=NULL WHERE printer_id=?", (pid,))
+        c.execute("UPDATE materials SET at_type='', at_id=NULL WHERE at_type='printer' AND at_id=?", (pid,))
+        c.execute("UPDATE parts SET printer_id=NULL WHERE printer_id=?", (pid,))
+        c.execute("DELETE FROM printers WHERE id=?", (pid,))
+    db.log_event(f"{p['short']} entfernt")
+    return {"ok": True}
+
+
+@router.get("/printers/{pid}/temps")
+def printer_temps(pid: int):
+    return [list(x) for x in service.TEMPS.get(pid, [])]
+
+
+async def _act(pid: int, fn: str, *a, **k):
+    p = not_found(service.printer(pid), "Drucker")
+    try:
+        await getattr(service.adapter_for(p), fn)(*a, **k)
+    except AdapterError as e:
+        raise HTTPException(502, str(e))
+    await service.poll_printer(p)
+    return printer_out(service.printer(pid))
+
+
+@router.post("/printers/{pid}/pause")
+async def pause(pid: int): return await _act(pid, "pause")
+
+
+@router.post("/printers/{pid}/resume")
+async def resume(pid: int): return await _act(pid, "fortsetzen")
+
+
+@router.post("/printers/{pid}/cancel")
+async def cancel(pid: int): return await _act(pid, "abbrechen")
+
+
+@router.post("/printers/{pid}/clear")
+def clear(pid: int):
+    p = not_found(service.printer(pid), "Drucker")
+    if service.view(pid).get("state") in service.BUSY:
+        raise HTTPException(409, "Der Drucker druckt noch.")
+    service.clear_bed(pid)
+    db.log_event(f"{p['short']} ist bereit")
+    return printer_out(p)
+
+
+class Temps(BaseModel):
+    nozzle: float | None = Field(None, ge=0, le=320)
+    bed: float | None = Field(None, ge=0, le=130)
+
+
+@router.post("/printers/{pid}/temps")
+async def temps(pid: int, t: Temps): return await _act(pid, "temperatur_setzen", nozzle=t.nozzle, bed=t.bed)
+
+
+class Pct(BaseModel):
+    value: int = Field(ge=0, le=200)
+
+
+@router.post("/printers/{pid}/speed")
+async def speed(pid: int, v: Pct): return await _act(pid, "geschwindigkeit_setzen", max(10, v.value))
+
+
+@router.post("/printers/{pid}/fan")
+async def fan(pid: int, v: Pct): return await _act(pid, "luefter_setzen", min(100, v.value))
+
+
+class Start(BaseModel):
+    file_id: int
+
+
+@router.post("/printers/{pid}/start")
+async def start(pid: int, s: Start):
+    try:
+        await service.start_job(pid, s.file_id)
+    except AdapterError as e:
+        raise HTTPException(409, str(e))
+    await service.poll_printer(service.printer(pid))
+    return printer_out(service.printer(pid))
+
+
+@router.get("/printers/{pid}/camera")
+async def camera(pid: int):
+    p = not_found(service.printer(pid), "Drucker")
+    url = await service.adapter_for(p).kamera_url()
+    if not url: raise HTTPException(404, "Keine Kamera eingetragen.")
+    if "://" not in url: url = "http://" + url
+    client = httpx.AsyncClient(timeout=httpx.Timeout(8, read=None))
+    try:
+        req = client.build_request("GET", url)
+        r = await client.send(req, stream=True)
+    except httpx.HTTPError:
+        await client.aclose()
+        raise HTTPException(502, "Kamera nicht erreichbar.")
+
+    async def gen():
+        try:
+            async for chunk in r.aiter_raw():
+                yield chunk
+        finally:
+            await r.aclose(); await client.aclose()
+    return StreamingResponse(gen(), media_type=r.headers.get("content-type", "multipart/x-mixed-replace"))
+
+
+# ───────────── Dateien ─────────────
+def file_out(f: dict) -> dict:
+    return {**f, "stored": None, "printer": (service.printer(f["printer_id"]) or {}).get("short") if f["printer_id"] else None}
+
+
+async def store_upload(up: UploadFile, source: str, printer_id: int | None = None) -> dict:
+    name = service.safe_name(up.filename or "datei")
+    kind = gcodemeta.kind_of(name)
+    if not kind: raise HTTPException(422, "Bitte eine G-Code- oder Resin-Datei wählen (.gcode, .ctb, .goo, .pwmx …).")
+    stored = uuid.uuid4().hex
+    path = config.FILES_DIR / stored
+    limit, size = config.MAX_UPLOAD_MB * 1024 * 1024, 0
+    try:
+        with open(path, "wb") as out:
+            while chunk := await up.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit: raise HTTPException(413, f"Datei ist größer als {config.MAX_UPLOAD_MB} MB.")
+                out.write(chunk)
+        meta = gcodemeta.parse(str(path)) if kind == "fdm" else {"secs": None, "grams": None, "layers": None, "material": "", "color": "#A9B0B5", "printer_model": ""}
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    ps = db.q("SELECT * FROM printers")
+    pid = printer_id
+    if pid is None:
+        if kind == "fdm": pid = gcodemeta.match_printer(meta["printer_model"], ps)
+        else:
+            r = [p for p in ps if p["kind"] == "resin"]
+            pid = r[0]["id"] if len(r) == 1 else None
+    fid = db.run("INSERT INTO files(name,stored,printer_id,kind,material,color,secs,layers,grams,size,source,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (name, stored, pid, kind, meta["material"], meta["color"], meta["secs"], meta["layers"], meta["grams"], size, source, time.time()))
+    db.log_event(f"{name} hochgeladen" if source == "upload" else f"{name} von {source} empfangen")
+    return db.one("SELECT * FROM files WHERE id=?", (fid,))
+
+
+@router.get("/files")
+def files():
+    return [file_out(f) for f in db.q("SELECT * FROM files ORDER BY id DESC")]
+
+
+@router.post("/files", status_code=201)
+async def file_upload(file: UploadFile = File(...)):
+    return file_out(await store_upload(file, "upload"))
+
+
+class FileEdit(BaseModel):
+    printer_id: int | None = None
+
+
+@router.put("/files/{fid}")
+def file_edit(fid: int, d: FileEdit):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
+    if d.printer_id is not None:
+        p = not_found(service.printer(d.printer_id), "Drucker")
+        if p["kind"] != f["kind"]: raise HTTPException(422, "Art von Drucker und Datei passen nicht zusammen.")
+    db.run("UPDATE files SET printer_id=? WHERE id=?", (d.printer_id, fid))
+    return file_out(db.one("SELECT * FROM files WHERE id=?", (fid,)))
+
+
+@router.delete("/files/{fid}")
+def file_del(fid: int):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
+    with db.tx() as c:
+        c.execute("DELETE FROM queue WHERE file_id=?", (fid,))
+        c.execute("DELETE FROM files WHERE id=?", (fid,))
+    (config.FILES_DIR / f["stored"]).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@router.get("/files/{fid}/download")
+def file_download(fid: int):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
+    return FileResponse(config.FILES_DIR / f["stored"], filename=f["name"])
+
+
+@router.get("/files/{fid}/check")
+def file_check(fid: int, printer_id: int | None = None):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
+    return service.stock_check(f, printer_id or f["printer_id"])
+
+
+# ───────────── Warteschlange ─────────────
+class QueueIn(BaseModel):
+    file_id: int
+    printer_id: int
+
+
+@router.get("/queue")
+def queue():
+    out = []
+    for p in db.q("SELECT * FROM printers ORDER BY id"):
+        st = service.view(p["id"])
+        t = time.time() + (st.get("remaining") or 0)
+        items = []
+        for q in db.q("SELECT q.id AS qid, q.file_id, f.name, f.material, f.secs FROM queue q JOIN files f ON f.id=q.file_id WHERE q.printer_id=? ORDER BY q.pos,q.id", (p["id"],)):
+            t += (q["secs"] or 0) + 300
+            items.append({"id": q["qid"], "file_id": q["file_id"], "name": q["name"], "material": q["material"], "secs": q["secs"], "eta": t if q["secs"] else None})
+        out.append({"printer_id": p["id"], "name": p["name"], "short": p["short"], "state": st.get("state"), "file": st.get("file"), "remaining": st.get("remaining"), "items": items})
+    return out
+
+
+@router.post("/queue", status_code=201)
+def queue_add(d: QueueIn):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (d.file_id,)), "Datei")
+    p = not_found(service.printer(d.printer_id), "Drucker")
+    if f["printer_id"] and f["printer_id"] != p["id"]: raise HTTPException(422, "Datei ist für einen anderen Drucker vorbereitet.")
+    if f["kind"] != p["kind"]: raise HTTPException(422, "Art von Drucker und Datei passen nicht zusammen.")
+    pos = (db.one("SELECT COALESCE(MAX(pos),0)+1 AS n FROM queue WHERE printer_id=?", (p["id"],)) or {"n": 1})["n"]
+    qid = db.run("INSERT INTO queue(file_id,printer_id,pos,created) VALUES(?,?,?,?)", (f["id"], p["id"], pos, time.time()))
+    db.log_event(f"{f['name']} für {p['short']} eingereiht")
+    return {"id": qid}
+
+
+@router.delete("/queue/{qid}")
+def queue_del(qid: int):
+    db.run("DELETE FROM queue WHERE id=?", (qid,))
+    return {"ok": True}
+
+
+class Move(BaseModel):
+    dir: Literal[-1, 1]
+
+
+@router.post("/queue/{qid}/move")
+def queue_move(qid: int, m: Move):
+    me = not_found(db.one("SELECT * FROM queue WHERE id=?", (qid,)), "Auftrag")
+    rows = db.q("SELECT * FROM queue WHERE printer_id=? ORDER BY pos,id", (me["printer_id"],))
+    i = next(i for i, r in enumerate(rows) if r["id"] == qid)
+    j = i + m.dir
+    if 0 <= j < len(rows):
+        rows[i], rows[j] = rows[j], rows[i]
+        with db.tx() as c:
+            for n, r in enumerate(rows): c.execute("UPDATE queue SET pos=? WHERE id=?", (n + 1, r["id"]))
+    return {"ok": True}
+
+
+@router.post("/printers/{pid}/start-next")
+async def start_next(pid: int):
+    q = db.one("SELECT * FROM queue WHERE printer_id=? ORDER BY pos,id LIMIT 1", (pid,))
+    if not q: raise HTTPException(404, "Die Warteschlange ist leer.")
+    return await start(pid, Start(file_id=q["file_id"]))
+
+
+@router.get("/history")
+def history():
+    return db.q("SELECT * FROM history ORDER BY ended DESC LIMIT 300")
+
+
+# ───────────── Material, Trockner, Waage ─────────────
+class MatIn(BaseModel):
+    kind: Literal["fdm", "resin"] = "fdm"
+    material: str = Field(min_length=1, max_length=60)
+    brand: str = Field("", max_length=60)
+    color_name: str = Field("", max_length=40)
+    color: str = Field("#888888", pattern=r"^#[0-9a-fA-F]{6}$")
+    total: float = Field(1000, gt=0, le=100000)
+    left: float = Field(1000, ge=0, le=100000)
+    tare: float = Field(230, ge=0, le=5000)
+    place: str = Field("", max_length=60)
+
+
+@router.get("/materials")
+def materials():
+    return db.q("SELECT * FROM materials ORDER BY kind, material, id")
+
+
+@router.post("/materials", status_code=201)
+def mat_add(d: MatIn):
+    left = min(d.left, d.total)
+    i = db.run("INSERT INTO materials(kind,material,brand,color_name,color,total,left,tare,place) VALUES(?,?,?,?,?,?,?,?,?)",
+               (d.kind, d.material.strip(), d.brand.strip(), d.color_name.strip(), d.color, d.total, left, d.tare, d.place.strip()))
+    return db.one("SELECT * FROM materials WHERE id=?", (i,))
+
+
+@router.put("/materials/{mid}")
+def mat_edit(mid: int, d: MatIn):
+    not_found(db.one("SELECT 1 AS x FROM materials WHERE id=?", (mid,)), "Material")
+    db.run("UPDATE materials SET material=?,brand=?,color_name=?,color=?,total=?,left=?,tare=?,place=? WHERE id=?",
+           (d.material.strip(), d.brand.strip(), d.color_name.strip(), d.color, d.total, min(d.left, d.total), d.tare, d.place.strip(), mid))
+    return db.one("SELECT * FROM materials WHERE id=?", (mid,))
+
+
+@router.delete("/materials/{mid}")
+def mat_del(mid: int):
+    db.run("DELETE FROM materials WHERE id=?", (mid,))
+    return {"ok": True}
+
+
+class Assign(BaseModel):
+    at_type: Literal["", "printer", "dryer"] = ""
+    at_id: int | None = None
+    place: str = ""
+
+
+@router.post("/materials/{mid}/assign")
+def mat_assign(mid: int, a: Assign):
+    m = not_found(db.one("SELECT * FROM materials WHERE id=?", (mid,)), "Material")
+    busy = lambda i: service.view(i).get("state") in service.BUSY
+    if a.at_type == "printer":
+        p = not_found(service.printer(a.at_id or 0), "Drucker")
+        if p["kind"] != m["kind"]: raise HTTPException(422, "Resin gehört in Resin-Drucker, Filament in Filament-Drucker.")
+    elif a.at_type == "dryer":
+        if m["kind"] == "resin": raise HTTPException(422, "Resin kommt nicht in den Trockner.")
+        not_found(db.one("SELECT 1 AS x FROM dryers WHERE id=?", (a.at_id or 0,)), "Trockner")
+    else:
+        a.at_id = None
+    same = (m["at_type"], m["at_id"]) == (a.at_type, a.at_id)
+    if not same:
+        if m["at_type"] == "printer" and busy(m["at_id"]): raise HTTPException(409, "Der Drucker arbeitet noch. Wechsle das Material erst danach.")
+        if a.at_type == "printer" and busy(a.at_id) and db.one("SELECT 1 AS x FROM materials WHERE at_type='printer' AND at_id=? AND kind=? AND id!=?", (a.at_id, m["kind"], mid)):
+            raise HTTPException(409, "Der Drucker arbeitet noch. Wechsle das Material erst danach.")
+    with db.tx() as c:
+        if a.at_type == "printer":  # pro Drucker nur eine Spule dieser Art
+            c.execute("UPDATE materials SET at_type='',at_id=NULL WHERE at_type='printer' AND at_id=? AND kind=? AND id!=?", (a.at_id, m["kind"], mid))
+        c.execute("UPDATE materials SET at_type=?,at_id=?,place=? WHERE id=?", (a.at_type, a.at_id, a.place or m["place"], mid))
+    return db.one("SELECT * FROM materials WHERE id=?", (mid,))
+
+
+class Weigh(BaseModel):
+    gross: float | None = Field(None, ge=0, le=20000)
+    tare: float | None = Field(None, ge=0, le=5000)
+
+
+@router.post("/materials/{mid}/weigh")
+def mat_weigh(mid: int, w: Weigh):
+    """Restmenge = Messwert minus Leergewicht. Bei Resin: Gramm durch 1,1 = Milliliter."""
+    m = not_found(db.one("SELECT * FROM materials WHERE id=?", (mid,)), "Material")
+    gross = w.gross
+    if gross is None:
+        last = db.get_setting("scale_last")
+        if not last: raise HTTPException(409, "Die Waage hat noch nichts gemeldet.")
+        gross = float(last.split(",")[0])
+    tare = m["tare"] if w.tare is None else w.tare
+    net = max(0.0, gross - tare)
+    left = net / 1.1 if m["kind"] == "resin" else net
+    left = min(m["total"], round(left))
+    db.run("UPDATE materials SET left=?,tare=?,weighed=?,est=0 WHERE id=?", (left, tare, time.time(), mid))
+    db.log_event(f"{m['material']} {m['color_name']} gewogen: {left:g} {'ml' if m['kind'] == 'resin' else 'g'} übrig")
+    return db.one("SELECT * FROM materials WHERE id=?", (mid,))
+
+
+class Reading(BaseModel):
+    grams: float = Field(ge=0, le=20000)
+
+
+@key_router.post("/scale/reading", dependencies=[Depends(auth.require_key)])
+def scale_reading(r: Reading):
+    """Hier meldet der ESP32 (HX711) sein Gewicht. Header X-Api-Key nötig."""
+    db.set_setting("scale_last", f"{r.grams},{time.time()}")
+    return {"ok": True}
+
+
+@router.get("/scale/last")
+def scale_last():
+    last = db.get_setting("scale_last")
+    if not last: return {"grams": None, "at": None}
+    g, t = last.split(",")
+    return {"grams": float(g), "at": float(t)}
+
+
+class DryerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    temp: int = Field(0, ge=0, le=90)
+
+
+@router.get("/dryers")
+def dryers(): return db.q("SELECT * FROM dryers ORDER BY id")
+
+
+@router.post("/dryers", status_code=201)
+def dryer_add(d: DryerIn):
+    return db.one("SELECT * FROM dryers WHERE id=?", (db.run("INSERT INTO dryers(name,temp) VALUES(?,?)", (d.name.strip(), d.temp)),))
+
+
+@router.put("/dryers/{did}")
+def dryer_edit(did: int, d: DryerIn):
+    not_found(db.one("SELECT 1 AS x FROM dryers WHERE id=?", (did,)), "Trockner")
+    db.run("UPDATE dryers SET name=?,temp=? WHERE id=?", (d.name.strip(), d.temp, did))
+    return db.one("SELECT * FROM dryers WHERE id=?", (did,))
+
+
+@router.delete("/dryers/{did}")
+def dryer_del(did: int):
+    with db.tx() as c:
+        c.execute("UPDATE materials SET at_type='',at_id=NULL WHERE at_type='dryer' AND at_id=?", (did,))
+        c.execute("DELETE FROM dryers WHERE id=?", (did,))
+    return {"ok": True}
+
+
+# ───────────── Ersatzteile, Wartung ─────────────
+class PartIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    printer_id: int | None = None
+    n: int = Field(0, ge=0, le=100000)
+    min_n: int = Field(1, ge=0, le=100000)
+
+
+@router.get("/parts")
+def parts(): return db.q("SELECT * FROM parts ORDER BY name")
+
+
+@router.post("/parts", status_code=201)
+def part_add(d: PartIn):
+    return db.one("SELECT * FROM parts WHERE id=?", (db.run("INSERT INTO parts(name,printer_id,n,min_n) VALUES(?,?,?,?)", (d.name.strip(), d.printer_id, d.n, d.min_n)),))
+
+
+@router.put("/parts/{pid}")
+def part_edit(pid: int, d: PartIn):
+    not_found(db.one("SELECT 1 AS x FROM parts WHERE id=?", (pid,)), "Ersatzteil")
+    db.run("UPDATE parts SET name=?,printer_id=?,n=?,min_n=? WHERE id=?", (d.name.strip(), d.printer_id, d.n, d.min_n, pid))
+    return db.one("SELECT * FROM parts WHERE id=?", (pid,))
+
+
+@router.delete("/parts/{pid}")
+def part_del(pid: int):
+    with db.tx() as c:
+        c.execute("UPDATE care SET part_id=NULL WHERE part_id=?", (pid,))
+        c.execute("DELETE FROM parts WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+class CareIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    printer_id: int
+    every: float = Field(gt=0, le=100000)
+    kind: Literal["care", "cal"] = "care"
+    part_id: int | None = None
+
+
+@router.get("/care")
+def care_list():
+    return db.q("SELECT c.*, p.short AS printer FROM care c JOIN printers p ON p.id=c.printer_id ORDER BY (c.every-c.since)")
+
+
+@router.post("/care", status_code=201)
+def care_add(d: CareIn):
+    not_found(service.printer(d.printer_id), "Drucker")
+    i = db.run("INSERT INTO care(name,printer_id,every,since,last,kind,part_id) VALUES(?,?,?,?,?,?,?)", (d.name.strip(), d.printer_id, d.every, 0, time.time(), d.kind, d.part_id))
+    return db.one("SELECT * FROM care WHERE id=?", (i,))
+
+
+@router.delete("/care/{cid}")
+def care_del(cid: int):
+    db.run("DELETE FROM care WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+@router.post("/care/{cid}/done")
+def care_done(cid: int):
+    c = not_found(db.one("SELECT * FROM care WHERE id=?", (cid,)), "Aufgabe")
+    with db.tx() as t:
+        t.execute("UPDATE care SET since=0,last=? WHERE id=?", (time.time(), cid))
+        if c["part_id"]: t.execute("UPDATE parts SET n=MAX(0,n-1) WHERE id=?", (c["part_id"],))
+    p = service.printer(c["printer_id"])
+    db.log_event(f"{c['name']} bei {p['short'] if p else '?'} {'kalibriert' if c['kind'] == 'cal' else 'erledigt'}")
+    return {"ok": True}
+
+
+# ───────────── Übersicht, Slicer-Infos ─────────────
+@router.get("/overview")
+def overview():
+    todos = []
+    for c in db.q("SELECT c.*, p.short AS printer FROM care c JOIN printers p ON p.id=c.printer_id"):
+        rest = c["every"] - c["since"]
+        if rest < c["every"] * 0.1:
+            todos.append({"text": c["name"], "sub": f"{c['printer']}, " + ("fällig" if rest <= 0 else f"in {max(1, round(rest))} Druckstunden"), "level": "red" if rest <= 0 else "amber", "go": "care"})
+    for p in db.q("SELECT * FROM parts WHERE n=0"):
+        todos.append({"text": f"{p['name']} nachkaufen", "sub": "Kein Ersatzteil mehr da", "level": "red", "go": "care"})
+    for m in db.q("SELECT * FROM materials WHERE left<=150"):
+        todos.append({"text": f"{m['material']} {m['color_name']} nachkaufen", "sub": f"Noch {round(m['left'])} {'ml' if m['kind'] == 'resin' else 'g'}", "level": "red" if not m["left"] else "amber", "go": "material"})
+    return {"todos": todos[:6], "events": db.q("SELECT * FROM events ORDER BY id DESC LIMIT 8"),
+            "due_care": sum(1 for c in db.q("SELECT every,since FROM care") if c["since"] >= c["every"]),
+            "queue_len": (db.one("SELECT COUNT(*) AS n FROM queue") or {"n": 0})["n"]}
+
+
+@router.get("/slicer")
+def slicer_info(request: Request):
+    return {"api_key": db.get_setting("api_key"), "cloud_slicer": bool(config.SLICER_URL),
+            "base_url": str(request.base_url).rstrip("/")}

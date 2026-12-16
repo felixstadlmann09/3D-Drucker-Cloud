@@ -1,0 +1,162 @@
+# Installationsanleitung Drucker-Cloud
+
+Diese Anleitung bringt die Drucker-Cloud auf einen eigenen Server im Heimnetz. Alles läuft lokal, es geht nichts ins Internet. Du wirst nirgends nach Benutzername, Passwort oder IP-Adresse gefragt: Das Passwort erzeugt die Cloud beim ersten Start selbst, Adressen trägst du später in der Oberfläche ein.
+
+## 1. Was du brauchst
+
+- Einen Rechner, der dauerhaft läuft: Mini-PC, Heimserver, NAS mit Docker oder Raspberry Pi 4/5 (64 Bit). Linux wird empfohlen (Debian, Ubuntu, Raspberry Pi OS).
+- Docker und Docker Compose v2 (Schritt 2).
+- Git (Schritt 3).
+- Die Drucker im selben Heimnetz. Klipper-Drucker brauchen Moonraker (Creality K1 Max: mit Root-Zugang).
+
+## 2. Docker installieren (falls noch nicht vorhanden)
+
+Prüfen, ob Docker schon da ist:
+
+```bash
+docker --version && docker compose version
+```
+*Zeigt die Versionen von Docker und Docker Compose. Kommen zwei Versionsnummern, geh weiter zu Schritt 3.*
+
+Sonst installieren (Debian, Ubuntu, Raspberry Pi OS):
+
+```bash
+curl -fsSL https://get.docker.com | sh
+```
+*Lädt das offizielle Installationsskript von Docker und führt es aus. Es installiert Docker samt Compose.*
+
+```bash
+sudo usermod -aG docker $USER
+```
+*Erlaubt deinem Benutzer, Docker ohne `sudo` zu benutzen. Danach einmal abmelden und wieder anmelden.*
+
+## 3. Projekt herunterladen
+
+```bash
+git clone https://github.com/felixstadlmann09/3D-Drucker-Cloud.git
+```
+*Kopiert das Projekt von GitHub auf den Server.*
+
+```bash
+cd 3D-Drucker-Cloud
+```
+*Wechselt in den Projektordner.*
+
+Solange der Pull Request noch nicht in `main` übernommen ist, brauchst du zusätzlich diesen Schritt (danach nicht mehr):
+
+```bash
+git checkout claude/magical-newton-rhv6wk
+```
+*Wechselt auf den Zweig mit dem fertigen Code.*
+
+## 4. Installieren
+
+```bash
+./install.sh
+```
+*Das Skript prüft Docker, legt die Einstellungsdatei `.env` und den Datenordner `data/` an, baut das Docker-Image, startet den Dienst im Hintergrund und wartet, bis er antwortet. Am Ende zeigt es dein Passwort.*
+
+Das erste Bauen dauert einige Minuten. Das Passwort steht danach auch in `data/ERSTES_PASSWORT.txt`.
+
+## 5. Anmelden
+
+1. Öffne im Browser `http://<Adresse-des-Servers>:8080`. Die Adresse ist der Name oder die IP des Servers in deinem Heimnetz.
+2. Gib das Passwort aus Schritt 4 ein.
+3. Notiere das Passwort und lösche danach die Datei `data/ERSTES_PASSWORT.txt`.
+
+## 6. Ersten Drucker einrichten
+
+1. Klicke links auf **Drucker hinzufügen**.
+2. Vergib einen Namen und wähle die Art (Filament oder Resin).
+3. Wähle die Verbindung:
+   - **Klipper (Moonraker)** für Creality K1 Max, Voron und andere Klipper-Drucker. Trage die Adresse des Druckers im Heimnetz ein (der Port 7125 wird automatisch ergänzt).
+   - **OctoPrint**: Adresse und API-Schlüssel von OctoPrint eintragen.
+   - **PrusaLink**: Adresse und API-Schlüssel eintragen.
+   - **Dateiweg** für Resin-Drucker und Drucker ohne Schnittstelle: Dateien hochladen und am Drucker starten.
+   - **Simulator** zum Ausprobieren ohne echten Drucker.
+4. Kamera-Adresse ist optional. Bei Moonraker wird die Kamera meist automatisch gefunden.
+
+Bambu-Lab-Drucker lassen sich bewusst nicht hinzufügen.
+
+## 7. Aus dem Slicer direkt senden
+
+1. Öffne in der Cloud die Seite **Slicer**. Dort stehen Adresse und API-Schlüssel mit „Kopieren“-Knopf.
+2. In OrcaSlicer, PrusaSlicer, SuperSlicer oder Cura: **Physischen Drucker hinzufügen**, Hosttyp **OctoPrint**, Adresse und API-Schlüssel einfügen, **Testen**.
+3. Nach dem Slicen auf **Hochladen** klicken. Die Datei erscheint unter **Dateien**. „Hochladen und drucken“ reiht sie nur ein und startet nie von selbst.
+
+Creality Print, Anycubic Slicer Next, Elegoo Slicer und Resin-Slicer (ChituBox, Lychee): Datei speichern und unter **Dateien** hochladen.
+
+## 8. Material und Waage
+
+- Unter **Material** Spulen und Flaschen mit Hersteller, Farbe und Restmenge erfassen und dem Drucker, Trockner oder Lager zuweisen.
+- Waage (ESP32 mit HX711): sendet das Gewicht per HTTP an `/v1/scale/reading` mit dem API-Schlüssel im Header `X-Api-Key`. Die Firmware dafür ist noch nicht Teil des Projekts. Das Gewicht kann auch von Hand eingetragen werden.
+
+## 9. Alltag
+
+```bash
+docker compose logs -f
+```
+*Zeigt das Protokoll live. Beenden mit Strg+C.*
+
+```bash
+docker compose ps
+```
+*Zeigt, ob der Dienst läuft und gesund ist.*
+
+```bash
+docker compose restart
+```
+*Startet den Dienst neu.*
+
+```bash
+docker compose down
+```
+*Stoppt und entfernt den Container. Deine Daten in `data/` bleiben.*
+
+### Aktualisieren
+
+```bash
+git pull && ./install.sh
+```
+*Holt die neueste Version und baut sie neu. Daten in `data/` bleiben erhalten.*
+
+### Sichern
+
+```bash
+tar czf drucker-cloud-backup-$(date +%F).tar.gz data
+```
+*Packt Datenbank und alle hochgeladenen Dateien in ein Archiv mit dem heutigen Datum.*
+
+Wiederherstellen: Dienst mit `docker compose down` stoppen, Archiv mit `tar xzf <Datei>` im Projektordner entpacken, mit `docker compose up -d` starten.
+
+### Passwort ändern
+
+Trage in der Datei `.env` die Zeile `ADMIN_PASSWORD=dein-neues-passwort` ein, dann:
+
+```bash
+docker compose up -d
+```
+*Startet den Dienst mit der neuen Einstellung.*
+
+### Anderer Port
+
+Setze in `.env` zum Beispiel `PORT=9090` und führe `docker compose up -d` aus.
+
+## 10. Von außen erreichen
+
+Die Cloud gehört nur ins Heimnetz. Von unterwegs nur über ein VPN (WireGuard oder Tailscale) auf den Server zugreifen. Stelle weder die Cloud noch die Drucker direkt ins Internet. Moonraker und OctoPrint haben im Werkszustand keine eigene Anmeldung.
+
+## 11. Probleme lösen
+
+| Problem | Lösung |
+|---|---|
+| Seite lädt nicht | `docker compose ps` prüfen, `docker compose logs` lesen, Port in `.env` und Firewall des Servers prüfen |
+| „Permission denied“ bei `data/` | `chmod 777 data` ausführen, dann `docker compose restart` (der Container läuft als Benutzer 10001) |
+| Drucker steht auf „Nicht erreichbar“ | Adresse prüfen, vom Server aus im Browser öffnen: `http://<Drucker>:7125/printer/info` (Moonraker). Der Server muss den Drucker im Netz erreichen |
+| Kein Kamerabild | Bei „Bearbeiten“ die Adresse des MJPEG-Stroms eintragen |
+| Passwort vergessen | In `.env` ein neues `ADMIN_PASSWORD=` setzen und `docker compose up -d` |
+| Bambu-Drucker wird abgelehnt | Gewollt, Bambu Lab wird nicht unterstützt |
+
+## 12. Was noch nicht fertig ist
+
+Cloud-Slicer (OrcaSlicer im Container), 3D-Vorschau und die ESP32-Firmware für die Waage fehlen noch. Moonraker ist gegen einen nachgebauten Server getestet, aber noch nicht an einem echten Drucker. OctoPrint und PrusaLink sind ungetestet. Details: `docs/PRUEFBERICHT.md`.
