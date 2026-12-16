@@ -1,99 +1,100 @@
-# Drucker-Cloud
+<div align="center">
 
-Eine lokal gehostete Webseite, über die man alle 3D-Drucker im Heimnetz sieht, steuert und mit Aufträgen versorgt:
-Dateien, Warteschlange, Filament- und Harzbestand, Trockner, Ersatzteile, Wartung, Kalibrierung und Verlauf.
-Alles läuft auf dem eigenen Server, es geht nichts ins Internet. Bambu-Lab-Drucker sind bewusst gesperrt.
+# 🖨️ Drucker-Cloud
 
-## Installation (ein Befehl)
+**Alle 3D-Drucker im Heimnetz an einem Ort: sehen, steuern, mit Aufträgen versorgen.**
+Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 
-Voraussetzung: ein Linux-Server (oder Mini-PC, Raspberry Pi 4/5) mit Docker und Docker Compose v2.
+[![Tests und Docker-Build](https://github.com/felixstadlmann09/3D-Drucker-Cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/felixstadlmann09/3D-Drucker-Cloud/actions/workflows/ci.yml)
+![Lizenz MIT](https://img.shields.io/badge/Lizenz-MIT-blue)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED)
+![Mit KI gemacht](https://img.shields.io/badge/Mit%20KI%20gemacht-Claude-orange)
 
-```bash
-git clone https://github.com/felixstadlmann09/3D-Drucker-Cloud.git
-```
-*Lädt das Projekt vom GitHub-Konto auf den Server.*
+</div>
 
-```bash
-cd 3D-Drucker-Cloud && ./install.sh
-```
-*Wechselt in den Projektordner und startet das Installationsskript. Es legt `.env` und den Ordner `data/` an, baut das Docker-Image, startet den Dienst im Hintergrund und zeigt dir am Ende das Passwort. Es fragt nach nichts.*
+![Übersicht](docs/screenshots/uebersicht.png)
 
-Eine ausführliche Schritt-für-Schritt-Anleitung steht in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+## ✨ Was die Drucker-Cloud kann
 
-Danach im Browser öffnen: `http://<Adresse-des-Servers>:8080` und mit dem angezeigten Passwort anmelden.
+- **Übersicht und Steuerung:** Status, Fortschritt, Temperaturen, Pause, Fortsetzen, Abbrechen, Geschwindigkeit, Lüfter, Kamerabild.
+- **Dateien:** G-Code und Resin-Dateien hochladen, Zeit, Gewicht und Material werden aus dem G-Code gelesen. Eine Datei gehört zu dem Drucker, für den sie geslict wurde.
+- **Warteschlange:** Aufträge pro Drucker, Reihenfolge ändern, voraussichtliche Startzeit. Ein Druck startet nie von selbst auf einem vollen Druckbett.
+- **Material:** Filament und Resin mit Hersteller, Farbe, Restmenge und Lagerort (Drucker, Trockner, Lager). Prüfung, ob das Material für einen Druck reicht.
+- **Waage:** Restmenge per Wägezelle (ESP32), Umrechnung Resin 1,1 g pro ml.
+- **Trockner, Ersatzteile, Wartung, Kalibrierung:** Aufgaben nach Druckstunden, Hinweise bei knappem Vorrat.
+- **Verlauf:** abgeschlossene und abgebrochene Drucke mit Verbrauch.
+- **Direkt aus dem Slicer senden:** OrcaSlicer, PrusaSlicer, SuperSlicer und Cura können über die eingebaute OctoPrint-kompatible Schnittstelle G-Code an die Cloud schicken.
+- **Datenbank mit automatischer Sicherung:** SQLite im Hintergrund, täglich eine Kopie, die letzten 7 bleiben erhalten (Seite „System“).
+- **Resin-Drucker** sind vollwertig dabei, mit eigenen Wartungsaufgaben und Dateien (.ctb, .goo, .pwmx …).
 
-Das Skript kannst du jederzeit erneut ausführen, um zu aktualisieren (`git pull` vorher). Deine Daten in `data/` bleiben erhalten.
-
-### Ohne das Skript, von Hand
-
-```bash
-docker compose up -d --build
-```
-*Baut das Image (`--build`) und startet alle Dienste aus `docker-compose.yml` im Hintergrund (`-d`).*
-
-```bash
-docker compose logs -f
-```
-*Zeigt das Protokoll live. Beim ersten Start steht dort das erzeugte Passwort (auch in `data/ERSTES_PASSWORT.txt`).*
-
-```bash
-docker compose down
-```
-*Stoppt und entfernt den Container. Die Daten in `data/` bleiben.*
-
-### Passwort ändern
-
-Trage in `.env` die Zeile `ADMIN_PASSWORD=dein-neues-passwort` ein und starte mit `docker compose up -d` neu.
-
-## Erste Schritte
-
-1. **Drucker hinzufügen** (Seitenleiste). Zum Ausprobieren ohne echten Drucker: Verbindung *Simulator*.
-2. Klipper-Drucker (z. B. Creality K1 Max mit Root-Zugang): Verbindung *Klipper (Moonraker)*, Adresse des Druckers im Heimnetz.
-3. **Dateien** hochladen, oder aus OrcaSlicer/PrusaSlicer/Cura direkt senden (Seite *Slicer* zeigt Adresse und API-Schlüssel).
-4. **Material** erfassen, in Drucker oder Trockner legen, mit der Waage wiegen.
-
-## Was funktioniert, was nicht (Stand jetzt)
-
-| Bereich | Stand |
+| Druckerseite | Material |
 |---|---|
-| Übersicht, Druckerseite, Dateien, Warteschlange, Material, Trockner, Ersatzteile, Wartung, Verlauf | fertig, getestet |
-| Anmeldung (ein Passwort), API-Schlüssel für Slicer und Waage | fertig |
-| Moonraker (Klipper) | fertig, gegen einen nachgebauten Moonraker getestet, **noch nicht an einem echten Drucker** |
-| OctoPrint | nach API-Dokumentation gebaut, nicht an echtem Server getestet |
-| PrusaLink | nach Dokumentation gebaut, nicht getestet |
-| Direkt senden aus OrcaSlicer, PrusaSlicer, SuperSlicer, Cura (OctoPrint-Schnittstelle) | fertig, mit Testanfragen geprüft; die Programme selbst nicht |
-| Resin-Drucker | Dateiweg (.ctb, .goo, .pwmx …). Zeit und Menge lassen sich aus Resin-Dateien nicht lesen und bleiben „unbekannt“ |
-| Anycubic Kobra S1 | nur über eine Moonraker-Brücke (kobra-connect, Rinkhals), vorher am echten Drucker prüfen |
-| Kamera | MJPEG-Strom wird durchgereicht (Moonraker erkennt die Kamera selbst) |
-| Waage (ESP32) | Schnittstelle fertig (`POST /v1/scale/reading`), Firmware für den ESP32 fehlt noch |
-| Cloud-Slicer (OrcaSlicer im Container) | **noch nicht gebaut** (Etappe 7) |
-| 3D-Vorschau der Modelle | **noch nicht gebaut**; die Druckerseite zeigt die Kamera |
-| Bambu Lab | gesperrt (Name, Adresse, Port, Verbindungsart, Antwort des Druckers) |
+| ![Druckerseite](docs/screenshots/druckerseite.png) | ![Material](docs/screenshots/material.png) |
 
-Ein gestarteter Druck läuft **nie automatisch** weiter: Die nächste Datei startet erst, wenn jemand „Druckbett ist leer“ bestätigt und den Start auslöst.
+## 🔌 Unterstützte Drucker-Systeme
 
-## Sicherheit
+| System | Anbindung | Stand |
+|---|---|---|
+| Klipper (Creality K1 Max, Voron, Elegoo-Klipper …) | Moonraker | gebaut, gegen nachgebauten Moonraker getestet |
+| OctoPrint | REST-API | nach Dokumentation gebaut, ungetestet |
+| PrusaLink | PrusaLink-API | nach Dokumentation gebaut, ungetestet |
+| Resin-Drucker, Anycubic, Creality, Elegoo (ohne Schnittstelle) | Dateiweg | fertig |
+| Anycubic Kobra S1 | nur mit Moonraker-Brücke (kobra-connect, Rinkhals) | muss am echten Drucker geprüft werden |
+| Simulator | zum Ausprobieren ohne Drucker | fertig |
+| **Bambu Lab** | **bewusst gesperrt** | wird nie angebunden |
 
-- Nur im Heimnetz betreiben. Von außen nur über ein VPN (WireGuard oder Tailscale). Die Drucker nie direkt ins Internet stellen.
-- Moonraker und OctoPrint-Drucker haben im Werkszustand keine eigene Anmeldung. Die Cloud schützt nur sich selbst.
-- Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne Sonderrechte.
-- Die Schnittstelle läuft über HTTP. Willst du HTTPS im Heimnetz, setze einen Reverse-Proxy (Caddy, Traefik) davor und setze `COOKIE_SECURE=on`.
+## 🚀 Installation
 
-## Entwicklung
+Voraussetzung: ein Server mit Docker und Docker Compose v2 (Mini-PC, Heimserver, NAS, Raspberry Pi 4/5).
 
 ```bash
-python -m venv .venv && . .venv/bin/activate && pip install -r backend/requirements-dev.txt
+git clone https://github.com/felixstadlmann09/3D-Drucker-Cloud.git && cd 3D-Drucker-Cloud && ./install.sh
 ```
-*Legt eine Python-Umgebung an und installiert die Pakete samt Test-Werkzeug.*
+*Lädt das Projekt, wechselt in den Ordner und startet die Installation. Das Skript legt `.env` und `data/` an, baut das Image, startet den Dienst und zeigt dein Passwort. Es fragt nach nichts.*
 
-```bash
-cd backend && python -m pytest -q
+Danach im Browser öffnen: `http://<Adresse-des-Servers>:8080`.
+
+📖 **Ausführliche Anleitung mit allen Schritten:** [docs/INSTALLATION.md](docs/INSTALLATION.md)
+
+Von Hand starten: `docker compose up -d --build` (baut und startet im Hintergrund), Protokoll: `docker compose logs -f`, stoppen: `docker compose down`. Die Daten in `data/` bleiben erhalten.
+
+## 🧱 Aufbau
+
 ```
-*Führt alle Tests aus.*
-
-```bash
-cd backend && DATA_DIR=../data FRONTEND_DIR=../frontend uvicorn app.main:app --reload --port 8080
+Browser  ←HTTP→  Drucker-Cloud (FastAPI)  ──  SQLite-Datenbank + Dateispeicher (data/)
+                       │                       tägliche Sicherung (data/backups)
+                       ├── Adapter Moonraker / OctoPrint / PrusaLink / Dateiweg / Simulator
+                       ├── OctoPrint-kompatible Upload-Schnittstelle (für Slicer)
+                       └── Kamera-Weiterleitung (MJPEG)
 ```
-*Startet den Server ohne Docker zum Entwickeln; `--reload` lädt bei Änderungen neu.*
 
-Aufbau: `backend/app/` (FastAPI, SQLite, ein Adapter pro Drucker-System unter `adapters/`), `frontend/` (reines HTML/CSS/JS, kein Build-Schritt), `demo/` (ursprüngliche Demo), `docs/` (Auftrag, Prüfbericht).
+`backend/app/` Backend und Adapter · `frontend/` Oberfläche (HTML/CSS/JS, kein Build-Schritt) · `demo/` ursprüngliche Demo · `docs/` Anleitung, Auftrag, Prüfbericht.
+
+## 🔒 Sicherheit
+
+- Nur im Heimnetz betreiben, von außen nur per VPN (WireGuard, Tailscale). Drucker nie direkt ins Internet stellen.
+- Anmeldung per Passwort (beim ersten Start erzeugt), API-Schlüssel für Slicer und Waage.
+- Container ohne Root-Rechte, schreibgeschützt, ohne Sonderrechte.
+- Mehr in [SECURITY.md](SECURITY.md).
+
+## 🤖 Mit KI gemacht
+
+Diese Software wurde mit Hilfe von künstlicher Intelligenz (**Claude** von Anthropic) entwickelt, in Zusammenarbeit mit dem Projektinhaber. Sie hat automatische Tests und wurde im Browser geprüft, ist aber **noch nicht an vielen echten Druckern erprobt**. Prüfe wichtige Einstellungen selbst und lasse Drucke nie unbeaufsichtigt, besonders am Anfang. Was getestet ist und was nicht, steht ehrlich in [docs/PRUEFBERICHT.md](docs/PRUEFBERICHT.md).
+
+## 💬 Community auf Discord
+
+Es gibt einen **Discord-Server** zur Drucker-Cloud für Fragen, Hilfe, Ideen und Erfahrungen mit verschiedenen Druckern.
+
+👉 **Einladungslink:** wird hier ergänzt, sobald er feststeht.
+
+## 🗺️ Was noch kommt
+
+Cloud-Slicer (OrcaSlicer im Container), 3D-Vorschau der Modelle, Firmware für die ESP32-Waage, Tests an echten Druckern, optional PostgreSQL für größere Installationen. Den Stand findest du unter [Issues](https://github.com/felixstadlmann09/3D-Drucker-Cloud/issues).
+
+## 🤝 Mitmachen
+
+Siehe [CONTRIBUTING.md](CONTRIBUTING.md). Änderungen stehen im [CHANGELOG](CHANGELOG.md).
+
+## 📄 Lizenz
+
+[MIT](LICENSE)

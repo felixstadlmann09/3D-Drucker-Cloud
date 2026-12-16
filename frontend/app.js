@@ -47,6 +47,7 @@ async function load() {
   if (v === 'material') { need.materials = '/materials'; need.dryers = '/dryers'; need.scale = '/scale/last'; }
   if (v === 'care') { need.care = '/care'; need.parts = '/parts'; }
   if (v === 'slicer') need.slicer = '/slicer';
+  if (v === 'system') need.system = '/system';
   if (v === 'printer') { need.files = '/files'; need.temps = `/printers/${S.pid}/temps`; }
   const keys = Object.keys(need), res = await Promise.all(keys.map((k) => api('GET', need[k])));
   keys.forEach((k, i) => (S.d[k] = res[i]));
@@ -61,14 +62,14 @@ async function refresh(force) {
   draw();
 }
 function drawNav() {
-  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf']];
+  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf'], ['system', 'System']];
   const due = d.overview ? d.overview.due_care : 0, ql = d.overview ? d.overview.queue_len : 0;
   $('#nav').innerHTML = items.map(([v, l]) => `<button class="n ${S.view === v ? 'on' : ''}" data-a="go" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><span class="grow">${l}</span><span class="cnt">${(v === 'queue' ? ql : v === 'care' ? due : 0) || ''}</span></button>`).join('');
   $('#pnav').innerHTML = (d.printers || []).map((p) => { const st = STATUS[p.live.state] || STATUS.offline; return `<button class="n ${S.view === 'printer' && S.pid === p.id ? 'on' : ''}" data-a="printer" data-id="${p.id}">${dot(st[1])}<span class="grow">${esc(p.short)}</span><span class="cnt">${BUSY.includes(p.live.state) ? Math.floor(p.live.progress * 100) + ' %' : ''}</span></button>`; }).join('') +
     `<button class="n" data-a="padd"><span class="grow">+ Drucker hinzufügen</span></button>`;
   bind($('#nav')); bind($('#pnav'));  // die Seitenleiste wird bei jedem Abruf neu gezeichnet, also neu verdrahten
 }
-const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, material: pgMaterial, care: pgCare, history: pgHistory };
+const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, material: pgMaterial, care: pgCare, history: pgHistory, system: pgSystem };
 function draw() {
   const m = $('#main'); if (!S.d.printers) return;
   if (S.view === 'printer' && !pr(S.pid)) { S.view = 'home'; }
@@ -191,6 +192,16 @@ function pgHistory() {
   return head('Verlauf') + `<section class="card"><div class="sc"><table class="t" style="min-width:720px"><thead><tr><th>Datei</th><th>Drucker</th><th>Beendet</th><th>Dauer</th><th>Verbrauch</th><th>Ergebnis</th></tr></thead><tbody>${S.d.history.map((h) => `<tr><th>${esc(h.file_name)}</th><td>${esc(h.printer_name)}</td><td>${tm(h.ended)}</td><td>${dur(h.secs)}</td><td>${h.used ? Math.round(h.used) + ' g' : '–'}</td><td><span class="row" style="gap:8px;flex-wrap:nowrap">${dot(h.ok ? '#1E8E4E' : '#C93C37')}${h.ok ? 'Fertig' : 'Abgebrochen'}</span></td></tr>`).join('')}</tbody></table></div>${S.d.history.length ? '' : '<p class="mute" style="margin:0;padding:12px 16px 18px">Noch keine abgeschlossenen Drucke.</p>'}</section>`;
 }
 
+const mb = (n) => (n / 1048576).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+function pgSystem() {
+  const y = S.d.system, c = y.counts;
+  return head('System', `<button class="b p" data-a="backup">Sicherung jetzt erstellen</button>`) +
+    `<div class="flex"><section class="card" style="flex:1 1 320px"><h2>Datenbank</h2><dl class="facts pad" style="margin:0;grid-template-columns:repeat(2,minmax(0,1fr))"><div><dt>Art</dt><dd>${esc(y.database)}</dd></div><div><dt>Größe</dt><dd>${mb(y.db_size)}</dd></div><div><dt>Hochgeladene Dateien</dt><dd>${mb(y.files_size)}</dd></div><div><dt>Version</dt><dd>${esc(y.version)}</dd></div><div><dt>Drucker</dt><dd>${c.printers}</dd></div><div><dt>Dateien</dt><dd>${c.files}</dd></div><div><dt>Material</dt><dd>${c.materials}</dd></div><div><dt>Abgeschlossene Drucke</dt><dd>${c.history}</dd></div></dl></section>
+    <section class="card" style="flex:2 1 420px"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherungen</span><span>${y.last_backup ? 'zuletzt ' + tm(y.last_backup) : 'noch keine'}</span></div><div class="pad col" style="gap:8px"><p class="mute" style="margin:0">Die Datenbank wird jeden Tag automatisch im Hintergrund gesichert. Die letzten 7 Kopien bleiben im Ordner <code>data/backups</code> auf dem Server.</p>
+    <div class="sc"><table class="t" style="min-width:380px"><tbody>${y.backups.map((b) => `<tr><th>${esc(b.name)}</th><td>${mb(b.size)}</td><td>${tm(b.at)}</td></tr>`).join('') || '<tr><td class="mute">Noch keine Sicherung.</td></tr>'}</tbody></table></div></div></section></div>
+    <section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
+}
+
 /* ───────── Dialoge ───────── */
 function modal(html, onkey) {
   const m = $('#modal'); m.hidden = false; m.innerHTML = `<div class="dlg" role="dialog" aria-modal="true">${html}</div>`;
@@ -285,6 +296,7 @@ const A = {
   fdel: (d) => confirmBox('Datei löschen?', S.d.files.find((f) => f.id === +d.id).name + ' wird auch aus der Warteschlange entfernt.', 'Löschen', () => act(() => api('DELETE', '/files/' + d.id))),
   qmove: (d) => act(() => api('POST', `/queue/${d.id}/move`, { dir: +d.v })), qdel: (d) => act(() => api('DELETE', '/queue/' + d.id)),
   copy: (d) => copy(d.v),
+  backup: () => act(() => api('POST', '/system/backup'), 'Sicherung erstellt'),
   madd: () => matForm(), medit: (d) => matForm(S.d.materials.find((m) => m.id === +d.id)), massign: (d) => assignForm(S.d.materials.find((m) => m.id === +d.id)), mweigh: (d) => weighForm(S.d.materials.find((m) => m.id === +d.id)),
   mweighpick: () => pickDialog('Was liegt auf der Waage?', 'Wähle die Spule oder Flasche. Die Waage kennt nur das Gewicht.', S.d.materials.map((m) => [m.material + ' ' + m.color_name, 'Rest laut Liste: ' + Math.round(m.left) + unit(m) + ', ' + where(m)[1]]), (n) => weighForm(S.d.materials[n]), '<button class="b" data-a="madd2">Material hinzufügen</button>'),
   madd2: () => matForm(),

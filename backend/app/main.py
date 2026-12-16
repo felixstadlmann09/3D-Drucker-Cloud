@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import api, auth, config, db, octocompat, service
+from . import api, auth, backup, config, db, octocompat, service
 
 log = logging.getLogger("drucker-cloud")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -25,9 +25,9 @@ async def lifespan(app: FastAPI):
         log.warning("ERSTER START. Dein Passwort für die Drucker-Cloud: %s", pw)
         log.warning("Es steht auch in %s", note)
         log.warning("=" * 60)
-    task = asyncio.create_task(service.poller())
+    tasks = [asyncio.create_task(service.poller()), asyncio.create_task(backup.loop())]
     yield
-    task.cancel()
+    for t in tasks: t.cancel()
     db.close()
 
 

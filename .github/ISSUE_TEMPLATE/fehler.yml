@@ -1,0 +1,15 @@
+name: Fehler melden
+description: Etwas funktioniert nicht
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes: { value: "Bitte keine Passwörter, API-Schlüssel oder private Adressen eintragen." }
+  - type: textarea
+    attributes: { label: Was ist passiert?, description: Was hast du erwartet, was ist stattdessen passiert? }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Drucker-System, placeholder: "z. B. Klipper/Moonraker, K1 Max" }
+  - type: input
+    attributes: { label: Version, description: Steht auf der Seite „System“ }
+  - type: textarea
+    attributes: { label: Protokoll, description: "Ausgabe von `docker compose logs --tail 100`", render: shell }
