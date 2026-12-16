@@ -1,0 +1,7 @@
+name: Idee oder Wunsch
+description: Neue Funktion oder neues Drucker-System vorschlagen
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes: { label: Was soll möglich sein?, description: Beschreibe den Nutzen im Alltag. }
+    validations: { required: true }

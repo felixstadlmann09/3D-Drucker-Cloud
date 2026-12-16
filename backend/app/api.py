@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import auth, config, db, gcodemeta, guard, service
+from . import auth, backup, config, db, gcodemeta, guard, service
 from .adapters import AdapterError
 
 public = APIRouter(prefix="/v1")
@@ -599,3 +599,18 @@ def overview():
 def slicer_info(request: Request):
     return {"api_key": db.get_setting("api_key"), "cloud_slicer": bool(config.SLICER_URL),
             "base_url": str(request.base_url).rstrip("/")}
+
+
+# ───────────── System ─────────────
+@router.get("/system")
+def system():
+    counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
+    used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
+    return {"version": "0.1.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+            "files_size": used, "counts": counts, "backups": backup.list_backups(),
+            "last_backup": float(db.get_setting("last_backup", "0") or 0) or None}
+
+
+@router.post("/system/backup", status_code=201)
+def system_backup():
+    return backup.make_backup()

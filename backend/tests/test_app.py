@@ -150,3 +150,15 @@ def test_drucker_loeschen_raeumt_auf(api):
 def test_status_sofort_nach_anlegen(api):
     r = api.post("/v1/printers", json={"name": "Frisch", "link": "Simulator"}).json()
     assert r["live"]["state"] == "idle"  # nicht "offline, noch keine Daten"
+
+
+def test_sicherung(api):
+    r = api.post("/v1/system/backup")
+    assert r.status_code == 201 and r.json()["size"] > 0
+    s = api.get("/v1/system").json()
+    assert s["backups"] and s["database"] == "SQLite" and s["last_backup"]
+    import sqlite3
+    from app import config
+    c = sqlite3.connect(config.DATA_DIR / "backups" / s["backups"][0]["name"])
+    assert c.execute("SELECT COUNT(*) FROM printers").fetchone()[0] >= 1  # Kopie ist lesbar und enthält Daten
+    c.close()
