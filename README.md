@@ -22,6 +22,9 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 - **Warteschlange:** Aufträge pro Drucker, Reihenfolge ändern, voraussichtliche Startzeit. Ein Druck startet nie von selbst auf einem vollen Druckbett.
 - **Produktion (Serien):** Stückzahl festlegen, auf „Start“ drücken, die Cloud verteilt die Teile auf alle Drucker, druckt Fehlschläge nach und pausiert bei zu wenig Material. Mit **Auswurf-Automatik** (Bandroboter, Plattenwechsler) läuft die Serie ohne Eingreifen durch. Ohne sie wartet jeder Drucker, bis das Druckbett geleert wurde.
 - **Plugins für weitere Drucker-Systeme:** eigene Adapter als Python-Datei in `data/plugins/` ablegen, siehe [docs/ADAPTER.md](docs/ADAPTER.md).
+- **Benachrichtigungen:** Meldung bei Druck fertig, Fehler, Abbruch und knappem Material per Handy-Push (ntfy), Discord, E-Mail oder Webhook.
+- **Konten mit Rollen:** Admin, Bediener und „Nur ansehen“, getrennte Passwörter pro Person.
+- **Installierbare Web-App (PWA):** wie eine App auf dem Startbildschirm des Handys.
 - **Material:** Filament und Resin mit Hersteller, Farbe, Restmenge und Lagerort (Drucker, Trockner, Lager). Prüfung, ob das Material für einen Druck reicht.
 - **Waage:** Restmenge per Wägezelle (ESP32), Umrechnung Resin 1,1 g pro ml.
 - **Trockner, Ersatzteile, Wartung, Kalibrierung:** Aufgaben nach Druckstunden, Hinweise bei knappem Vorrat.
@@ -87,7 +90,7 @@ Browser  ←HTTP→  Drucker-Cloud (FastAPI)  ──  SQLite-Datenbank + Dateisp
 ## 🔒 Sicherheit
 
 - Nur im Heimnetz betreiben, von außen nur per VPN (WireGuard, Tailscale). Drucker nie direkt ins Internet stellen.
-- Anmeldung per Passwort (beim ersten Start erzeugt), API-Schlüssel für Slicer und Waage.
+- Anmeldung mit Name und Passwort (Konto `admin`, Passwort beim ersten Start erzeugt), Rollen Admin, Bediener und „Nur ansehen“, API-Schlüssel für Slicer und Waage.
 - Container ohne Root-Rechte, schreibgeschützt, ohne Sonderrechte.
 - Mehr in [SECURITY.md](SECURITY.md).
 

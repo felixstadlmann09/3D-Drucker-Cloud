@@ -344,3 +344,114 @@ def test_plugin_wird_geladen_und_bambu_bleibt_gesperrt(api, tmp_path):
     assert api.post("/v1/printers", json={"name": "Z", "link": "Gibtsnicht"}).status_code == 422
     api.delete(f"/v1/printers/{pid}")
     adapters.LINKS.pop("Gut"); adapters.LABELS.pop("Gut"); adapters.PLUGINS.pop("Gut")
+
+
+# ───────────── Konten und Rollen ─────────────
+def _als(client, name, pw):
+    client.cookies.clear()
+    r = client.post("/v1/login", json={"name": name, "password": pw})
+    assert r.status_code == 200, r.text
+
+
+def test_konten_und_rollen(client, api):
+    assert api.get("/v1/me").json()["role"] == "admin"
+    assert api.post("/v1/users", json={"name": "gast", "password": "kurz"}).status_code == 422
+    assert api.post("/v1/users", json={"name": "gast", "password": "gastpasswort", "role": "viewer"}).status_code == 201
+    assert api.post("/v1/users", json={"name": "GAST", "password": "gastpasswort"}).status_code == 409  # Name schon vergeben
+    assert api.post("/v1/users", json={"name": "bob", "password": "bobpasswort", "role": "operator"}).status_code == 201
+    uid = {u["name"]: u["id"] for u in api.get("/v1/users").json()}
+
+    # Nur ansehen: lesen ja, verändern nein, keinen API-Schlüssel sehen
+    _als(client, "gast", "gastpasswort")
+    assert client.get("/v1/printers").status_code == 200
+    assert client.get("/v1/slicer").json()["api_key"] == ""
+    assert client.post("/v1/materials", json={"material": "PLA", "color_name": "x"}).status_code == 403
+    assert client.get("/v1/users").status_code == 403
+    assert client.post("/v1/scale/reading", json={"grams": 5}).status_code in (403, 422)  # nie 200 für Ansehen-Konto
+
+    # Bediener: darf drucken und Material verwalten, aber keine Drucker/Konten/Benachrichtigungen
+    _als(client, "bob", "bobpasswort")
+    assert client.post("/v1/materials", json={"material": "PLA", "brand": "", "color_name": "Test", "color": "#888888", "left": 10, "total": 10}).status_code == 201
+    assert client.post("/v1/printers", json={"name": "X", "link": "Simulator"}).status_code == 403
+    assert client.get("/v1/notify").status_code == 403
+    assert client.post("/v1/system/backup").status_code == 403
+    assert client.get("/v1/slicer").json()["api_key"]
+
+    # Admin-Schutz
+    _als(client, "admin", "testpasswort")
+    adm = uid.get("admin") or [u for u in client.get("/v1/users").json() if u["name"] == "admin"][0]["id"]
+    assert client.delete(f"/v1/users/{adm}").status_code == 409  # sich selbst
+    assert client.put(f"/v1/users/{adm}", json={"role": "viewer"}).status_code == 409  # letzter Admin
+    # Passwort ändern meldet das Konto auf anderen Geräten ab
+    _als(client, "bob", "bobpasswort")
+    assert client.post("/v1/me/password", json={"old": "falsch", "new": "neuesbobpass"}).status_code == 422
+    assert client.post("/v1/me/password", json={"old": "bobpasswort", "new": "neuesbobpass"}).status_code == 200
+    _als(client, "gast", "gastpasswort")
+    assert client.post("/v1/me/password", json={"old": "gastpasswort", "new": "gastneu123"}).status_code == 200  # auch Ansehen darf das
+    _als(client, "admin", "testpasswort")
+    assert client.delete(f"/v1/users/{uid['gast']}").status_code == 200
+    assert client.delete(f"/v1/users/{uid['bob']}").status_code == 200
+    client.post("/v1/login", json={"password": "testpasswort"})
+    assert client.post("/v1/login", json={"name": "gast", "password": "gastneu123"}).status_code == 401  # gelöscht
+
+
+def test_benachrichtigungen(api, monkeypatch):
+    try:
+        _benachrichtigungen(api, monkeypatch)
+    finally:
+        db.run("DELETE FROM notify")
+
+
+def _benachrichtigungen(api, monkeypatch):
+    from app import notify
+    sent = []
+
+    async def fake(kind, cfg, title, text):
+        sent.append((kind, cfg, title))
+    monkeypatch.setattr(notify, "deliver", fake)
+    ch = api.post("/v1/notify", json={"kind": "discord", "name": "Server", "cfg": {"url": "https://discord.example/webhook/GEHEIM"}, "on_low": False})
+    assert ch.status_code == 201
+    out = ch.json()
+    assert "GEHEIM" not in str(out) and out["secret_set"]["url"] is True  # Webhook-Adresse kommt nie zurück
+    cid = out["id"]
+    assert api.post(f"/v1/notify/{cid}/test").status_code == 200 and sent[-1][2].startswith("Test")
+    # leeres Geheimfeld beim Bearbeiten behält den alten Wert
+    api.put(f"/v1/notify/{cid}", json={"kind": "discord", "name": "Server 2", "cfg": {"url": ""}, "on_low": False})
+    assert "GEHEIM" in db.one("SELECT cfg FROM notify WHERE id=?", (cid,))["cfg"]
+
+    async def lauf():
+        notify.emit("done", "Fertig", "x"); notify.emit("low", "Knapp", "x")
+        await asyncio.sleep(0.05)
+    sent.clear()
+    run(lauf())
+    assert [s[2] for s in sent] == ["Fertig"]  # "low" ist bei diesem Kanal aus
+
+    # echter Ablauf: ein Druck erzeugt eine Nachricht
+    pid = _neuer_sim(api, "Push", auto=False)
+    _material(api)
+    f = api.post("/v1/files", files={"file": ("Push.gcode", GCODE)}).json()
+    db.run("UPDATE files SET printer_id=? WHERE id=?", (pid, f["id"]))
+    sent.clear()
+
+    async def druck():
+        await service.start_job(pid, f["id"])
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            await service.poll_all()
+            if service.LIVE[pid]["state"] == "done":
+                break
+        await asyncio.sleep(0.1)
+    run(druck())
+    assert any("Push.gcode" in s[2] and "fertig" in s[2] for s in sent)
+    api.delete(f"/v1/notify/{cid}")
+    api.post(f"/v1/printers/{pid}/clear")
+
+
+def test_benachrichtigung_fehler_sind_verstaendlich(api):
+    from app import notify
+    for kind, cfg in (("discord", {"url": "kein-link"}), ("ntfy", {"url": "https://ntfy.example/"}), ("email", {"host": ""})):
+        try:
+            run(notify.deliver(kind, cfg, "t", "x"))
+            assert False, kind
+        except ValueError as e:
+            assert str(e)

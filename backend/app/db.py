@@ -47,7 +47,14 @@ CREATE TABLE IF NOT EXISTS batches(
 CREATE TABLE IF NOT EXISTS batch_files(batch_id INTEGER NOT NULL, file_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created REAL NOT NULL, user_id INTEGER);
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, pw TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'viewer', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS notify(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, cfg TEXT NOT NULL DEFAULT '{}',
+  on_done INTEGER NOT NULL DEFAULT 1, on_error INTEGER NOT NULL DEFAULT 1, on_low INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1);
 """
 
 _lock = threading.RLock()
@@ -68,7 +75,7 @@ def connect() -> sqlite3.Connection:
     return _conn
 
 
-MIGRATIONS = [("printers", "auto_clear", "INTEGER NOT NULL DEFAULT 0"), ("queue", "batch_id", "INTEGER")]
+MIGRATIONS = [("printers", "auto_clear", "INTEGER NOT NULL DEFAULT 0"), ("queue", "batch_id", "INTEGER"), ("sessions", "user_id", "INTEGER")]
 
 
 def _migrate(c: sqlite3.Connection):

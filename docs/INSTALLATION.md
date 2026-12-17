@@ -61,7 +61,7 @@ Das erste Bauen dauert einige Minuten. Das Passwort steht danach auch in `data/E
 ## 5. Anmelden
 
 1. Öffne im Browser `http://<Adresse-des-Servers>:8080`. Die Adresse ist der Name oder die IP des Servers in deinem Heimnetz.
-2. Gib das Passwort aus Schritt 4 ein.
+2. Gib als Name `admin` und das Passwort aus Schritt 4 ein.
 3. Notiere das Passwort und lösche danach die Datei `data/ERSTES_PASSWORT.txt`.
 
 ## 6. Ersten Drucker einrichten
@@ -129,6 +129,27 @@ tar czf drucker-cloud-backup-$(date +%F).tar.gz data
 
 Wiederherstellen: Dienst mit `docker compose down` stoppen, Archiv mit `tar xzf <Datei>` im Projektordner entpacken, mit `docker compose up -d` starten.
 
+### Weitere Benutzer und Rollen
+
+Unter **System, Benutzer** legst du weitere Konten an: *Admin* (darf alles), *Bediener* (drucken, Material, Serien, aber keine Drucker, Konten oder Systemeinstellungen) und *Nur ansehen*. Ein Ansehen-Konto kann nichts verändern und sieht den API-Schlüssel nicht. Das eigene Passwort ändert jeder unter **System, Mein Konto**.
+
+Bei einem Update bleibt dein bisheriges Passwort erhalten, es gehört dann zum Konto `admin`.
+
+### Benachrichtigungen einrichten
+
+Unter **System, Benachrichtigungen, Kanal hinzufügen** wählst du, wohin die Cloud meldet (Druck fertig, Fehler, Material knapp):
+
+- **Handy-Push (ntfy):** Installiere die App „ntfy“ aufs Handy, abonniere ein langes, geheimes Thema und trage in der Cloud `https://ntfy.sh/dein-thema` ein. Wer das Thema kennt, kann mitlesen, also nimm ein zufälliges.
+- **Discord:** In Discord unter Servereinstellungen, Integrationen, Webhooks einen Webhook anlegen und die Adresse eintragen.
+- **E-Mail:** Mailserver (SMTP), Absender und Empfänger eintragen.
+- **Webhook:** Die Cloud schickt eine JSON-Nachricht an eine Adresse, z. B. für Home Assistant.
+
+Mit **Test senden** prüfst du jeden Kanal. Die Zugangsdaten liegen in der Datenbank auf deinem Server.
+
+### Als App aufs Handy (PWA)
+
+Öffne die Cloud im Browser des Handys und wähle „Zum Startbildschirm hinzufügen“ (iPhone: Teilen, „Zum Home-Bildschirm“). Dann startet sie wie eine App. Das Installieren-Fenster von Chrome erscheint nur bei `https://` oder auf dem Server selbst (`localhost`). Im reinen Heimnetz mit `http://` funktioniert das Hinzufügen über das Browser-Menü trotzdem. Die App zeigt nie veraltete Druckerstände, ohne Verbindung öffnet sie nur das Gerüst.
+
 ### Passwort ändern
 
 Trage in der Datei `.env` die Zeile `ADMIN_PASSWORD=dein-neues-passwort` ein, dann:
@@ -154,7 +175,7 @@ Die Cloud gehört nur ins Heimnetz. Von unterwegs nur über ein VPN (WireGuard o
 | „Permission denied“ bei `data/` | `chmod 777 data` ausführen, dann `docker compose restart` (der Container läuft als Benutzer 10001) |
 | Drucker steht auf „Nicht erreichbar“ | Adresse prüfen, vom Server aus im Browser öffnen: `http://<Drucker>:7125/printer/info` (Moonraker). Der Server muss den Drucker im Netz erreichen |
 | Kein Kamerabild | Bei „Bearbeiten“ die Adresse des MJPEG-Stroms eintragen |
-| Passwort vergessen | In `.env` ein neues `ADMIN_PASSWORD=` setzen und `docker compose up -d` |
+| Passwort vergessen (Admin) | In `.env` ein neues `ADMIN_PASSWORD=` setzen und `docker compose up -d` |
 | Bambu-Drucker wird abgelehnt | Gewollt, Bambu Lab wird nicht unterstützt |
 
 ## 12. Was noch nicht fertig ist

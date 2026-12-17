@@ -19,10 +19,10 @@ async def lifespan(app: FastAPI):
     pw = auth.init_credentials()
     if pw:
         note = config.DATA_DIR / "ERSTES_PASSWORT.txt"
-        note.write_text(f"Passwort für die Drucker-Cloud: {pw}\nBitte nach dem ersten Anmelden notieren und diese Datei löschen.\n")
+        note.write_text(f"Anmeldung an der Drucker-Cloud: Name admin, Passwort {pw}\nBitte nach dem ersten Anmelden notieren und diese Datei löschen.\n")
         note.chmod(0o600)
         log.warning("=" * 60)
-        log.warning("ERSTER START. Dein Passwort für die Drucker-Cloud: %s", pw)
+        log.warning("ERSTER START. Anmeldung: Name admin, Passwort %s", pw)
         log.warning("Es steht auch in %s", note)
         log.warning("=" * 60)
     adapters.load_plugins(config.DATA_DIR / "plugins")
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Drucker-Cloud", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(api.public)
 app.include_router(api.router)
+app.include_router(api.admin)
 app.include_router(api.key_router)
 app.include_router(octocompat.router)
 

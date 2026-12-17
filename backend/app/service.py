@@ -6,7 +6,7 @@ import re
 import time
 from collections import deque
 
-from . import adapters, config, db, guard
+from . import adapters, config, db, guard, notify
 from .adapters import AdapterError
 from .adapters import sim as simmod
 
@@ -119,7 +119,12 @@ def _finish(pid: int, p: dict, ok: bool):
             db.run("UPDATE materials SET left=?, est=? WHERE id=?", (left, int(bool(m["weighed"])), m["id"]))
             if m["left"] > 150 >= left:
                 db.log_event(f"{m['material']} {m['color_name']} geht zur Neige")
+                notify.emit("low", f"{m['material']} {m['color_name']} geht zur Neige", f"Noch {round(left)} {'ml' if m['kind'] == 'resin' else 'g'}. Bald nachkaufen.")
     db.log_event(f"{p['short']} ist mit {r['name']} fertig" if ok else f"{r['name']} auf {p['short']} abgebrochen")
+    if ok:
+        notify.emit("done", f"{p['short']}: {r['name']} ist fertig", f"Der Druck dauerte {round(secs / 60)} Minuten.")
+    else:
+        notify.emit("error", f"{p['short']}: {r['name']} abgebrochen", f"Der Druck wurde nach {round(secs / 60)} Minuten nicht fertig.")
     if r.get("batch_id"):
         from . import production
         production.after_print(r["batch_id"], ok)
@@ -144,6 +149,10 @@ async def poll_printer(p: dict, auto: bool = True):
     st["at"] = time.time()
     prev = LIVE.get(pid, {}).get("state")
     LIVE[pid] = st
+    if st["state"] == "error" and prev not in (None, "error"):
+        notify.emit("error", f"{p['short']}: Fehler", st.get("message") or "Der Drucker meldet einen Fehler.")
+    elif st["state"] == "offline" and prev in BUSY:
+        notify.emit("error", f"{p['short']}: nicht mehr erreichbar", "Der Drucker hat während des Drucks nicht mehr geantwortet.")
     now = time.time()
     state = st["state"]
     if state in ("printing", "heating", "paused"):
