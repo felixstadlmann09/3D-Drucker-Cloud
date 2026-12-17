@@ -24,3 +24,7 @@ TLS_NAMES = [n.strip() for n in os.environ.get("TLS_NAMES", "").split(",") if n.
 # Hauptschlüssel für gespeicherte Geheimnisse. Leer = Datei data/secret.key (wird automatisch angelegt).
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 KEY_FILE = DATA_DIR / "secret.key"
+# Optional: PostgreSQL statt SQLite, z. B. postgresql://drucker:PASSWORT@postgres:5432/drucker?sslmode=verify-full&sslrootcert=/pgtls/server.crt
+# Leer = eingebaute SQLite-Datenbank in /data.
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))

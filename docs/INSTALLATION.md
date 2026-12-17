@@ -130,6 +130,33 @@ tar czf drucker-cloud-backup-$(date +%F).tar.gz data
 
 Wiederherstellen: Dienst mit `docker compose down` stoppen, Archiv mit `tar xzf <Datei>` im Projektordner entpacken, mit `docker compose up -d` starten.
 
+### Datenbank: PostgreSQL
+
+Neue Installationen bekommen **PostgreSQL** automatisch: `./install.sh` erzeugt dafür ein zufälliges Passwort und trägt es in `.env` ein. Du gibst nichts ein.
+
+- Die Datenbank läuft im eigenen Container `drucker-cloud-db` und ist **nicht von außen erreichbar** (kein Port am Server). Nur die Cloud spricht mit ihr, **verschlüsselt (TLS)**, mit Passwort (scram-sha-256) und mit Prüfung des Servers-Zertifikats. Unverschlüsselte Verbindungen lehnt die Datenbank ab.
+- Die Daten liegen im Docker-Volume `pgdata`. Die täglichen Sicherungen landen wie bisher in `data/backups` als `.json.gz`.
+- Unter **System** siehst du Art, Version und die Verschlüsselung der Verbindung.
+
+**Bestehende Installation (SQLite) umstellen:**
+
+```bash
+git pull                       # holt die neue Version
+./migrate-to-postgres.sh       # stellt auf PostgreSQL um, ohne dass du etwas eingeben musst
+```
+
+*Das Skript hält die Cloud an, legt eine Kopie der SQLite-Datei an (`data/vor-umzug-….kopie`), erzeugt das Passwort, startet PostgreSQL, kopiert alle Daten (Konten, Passwörter, Drucker, Verlauf, Schlüssel) hinüber und startet die Cloud neu. Die alte Datei bleibt als `*.migriert` liegen.*
+
+**Aus einer Sicherung zurückspielen (PostgreSQL):**
+
+```bash
+docker compose run --rm --no-deps drucker-cloud python -m app.dbtool import /data/backups/DATEINAME.json.gz --replace
+```
+
+*Spielt die Sicherung zurück und ersetzt dabei den aktuellen Inhalt. `DATEINAME` ist eine Datei aus `data/backups`. Verschlüsselte Werte lassen sich nur mit dem gleichen `data/secret.key` lesen.*
+
+**Ohne PostgreSQL bleiben (SQLite):** Lass in `.env` die Zeilen `COMPOSE_PROFILES`, `POSTGRES_PASSWORD` und `DATABASE_URL` weg. Für ein paar Drucker im Heimnetz reicht SQLite.
+
 ### Verschlüsselung und Schlüssel sichern
 
 - Verbindung: HTTPS (TLS 1.2/1.3). Kommst du über eine andere Adresse oder einen Namen als gewohnt und der Browser meldet einen Namensfehler, trage ihn in `.env` bei `TLS_NAMES=` ein (kommagetrennt) und starte neu: `docker compose up -d`.

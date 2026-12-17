@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.6.0 (17.12.2026)
+- **PostgreSQL** als Datenbank. Neue Installationen bekommen es automatisch (zufälliges Passwort, nichts einzugeben). Bestehende Installationen stellt `./migrate-to-postgres.sh` um, alle Daten bleiben erhalten.
+- Verbindung zur Datenbank **verschlüsselt** (TLS 1.2+, `verify-full`) und nur intern im Docker-Netz erreichbar, Anmeldung mit scram-sha-256.
+- SQLite funktioniert unverändert weiter. Die Tests laufen in der CI gegen beide Datenbanken.
+- Sicherungen mit PostgreSQL als `.json.gz`, Rückspielen mit `python -m app.dbtool import`.
+- Systemseite zeigt Art, Version und Verschlüsselung der Datenbankverbindung.
+
 ## 0.5.1 (17.12.2026)
 - **Zahnrad unten in der Seitenleiste** mit dem angemeldeten Namen und der Rolle. „System“ steht nicht mehr im Hauptmenü.
 - **System (Benutzer, Sicherungen, Benachrichtigungen, Sicherheit) nur noch für Admins**, auch auf dem Server abgesichert. Alle anderen sehen unter dem Zahnrad nur „Mein Konto“ (Passwort ändern).

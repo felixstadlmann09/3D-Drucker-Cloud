@@ -7,6 +7,14 @@ import pytest
 _tmp = tempfile.mkdtemp()
 os.environ.update(TLS="off", DATA_DIR=_tmp, ADMIN_PASSWORD="testpasswort", SIM_SPEEDUP="100000", POLL_SECONDS="0.05")
 
+# Gegen PostgreSQL testen:  TEST_DATABASE_URL=postgresql://... pytest   (die Datenbank wird dabei geleert!)
+if os.environ.get("TEST_DATABASE_URL"):
+    import psycopg
+    os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as _c:
+        _c.execute("DROP SCHEMA public CASCADE")
+        _c.execute("CREATE SCHEMA public")
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db, service  # noqa: E402

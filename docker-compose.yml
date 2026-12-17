@@ -11,7 +11,8 @@ services:
     ports:
       - "${PORT:-8080}:8080"           # Port am Server : Port im Container. Im Heimnetz erreichbar, nie ins Internet stellen.
     volumes:
-      - ./data:/data                   # Datenbank und hochgeladene Dateien liegen hier (bleibt bei Updates erhalten)
+      - ./data:/data                   # Dateien, Schlüssel und (bei SQLite) die Datenbank liegen hier, bleibt bei Updates erhalten
+      - pgtls:/pgtls:ro                # Zertifikat, mit dem die Cloud die PostgreSQL-Verbindung prüft
     environment:
       TZ: "${TZ:-Europe/Vienna}"       # Zeitzone für Uhrzeiten und Logs
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"  # leer = beim ersten Start wird ein Passwort erzeugt
@@ -19,6 +20,7 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-500}"
       TLS: "${TLS:-on}"                # HTTPS im Dienst (Standard). "off" nur hinter eigenem HTTPS-Proxy.
       TLS_NAMES: "${TLS_NAMES:-}"      # optional: weitere Namen/Adressen des Servers für das Zertifikat, kommagetrennt
+      DATABASE_URL: "${DATABASE_URL:-}"  # leer = SQLite. Mit PostgreSQL setzt install.sh die Adresse in .env
       SECRET_KEY: "${SECRET_KEY:-}"    # optional: Hauptschlüssel für gespeicherte Geheimnisse. Leer = Datei data/secret.key
     # Der Container braucht keine Sonderrechte:
     cap_drop: [ALL]
@@ -26,5 +28,48 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
 
+  # ───── PostgreSQL (Standard bei neuen Installationen, aktiv über COMPOSE_PROFILES=postgres in .env) ─────
+  # Nicht von außen erreichbar (kein "ports"), nur die Cloud im selben Docker-Netz spricht mit der Datenbank, verschlüsselt (TLS) und mit Passwort.
+  pg-tls:
+    build: .
+    image: drucker-cloud:latest
+    profiles: ["postgres"]
+    restart: "no"
+    command: ["python", "-m", "app.tls", "/pgtls"]   # erzeugt einmalig das Zertifikat der Datenbank
+    volumes: ["pgtls:/pgtls"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  postgres:
+    image: postgres:16
+    container_name: drucker-cloud-db
+    profiles: ["postgres"]
+    restart: unless-stopped
+    depends_on:
+      pg-tls: { condition: service_completed_successfully }
+    entrypoint: ["sh", "/postgres-start.sh"]
+    environment:
+      POSTGRES_USER: drucker
+      POSTGRES_DB: drucker
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"      # von install.sh zufällig erzeugt, steht nur in .env
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=trust"
+      TZ: "${TZ:-Europe/Vienna}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgtls:/pgtls:ro
+      - ./docker/postgres-start.sh:/postgres-start.sh:ro
+      - ./docker/pg_hba.conf:/etc/postgres-hba.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drucker -d drucker -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt: ["no-new-privileges:true"]
+
   # Etappe 7 (noch nicht fertig): Cloud-Slicer mit OrcaSlicer ohne Fenster.
   # Bis dahin slict man auf dem Computer und sendet direkt oder lädt die Datei hoch.
+
+volumes:
+  pgdata:     # Daten von PostgreSQL
+  pgtls:      # Zertifikat der Datenbankverbindung

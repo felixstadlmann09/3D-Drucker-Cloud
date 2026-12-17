@@ -19,10 +19,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 async def lifespan(app: FastAPI):
     db.connect()
     db.migrate_secrets()  # Altbestand verschlüsseln
-    try:
-        config.DB_PATH.chmod(0o600)
-    except OSError:
-        pass
+    if not db.IS_PG:
+        try:
+            config.DB_PATH.chmod(0o600)
+        except OSError:
+            pass
     pw = auth.init_credentials()
     if pw:
         note = config.DATA_DIR / "ERSTES_PASSWORT.txt"

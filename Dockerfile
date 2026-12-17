@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
     DATA_DIR=/data FRONTEND_DIR=/srv/frontend
 
 # Ein eigener Benutzer ohne Root-Rechte: Falls der Dienst je angegriffen wird, bleibt der Schaden klein.
-RUN useradd --system --create-home --uid 10001 cloud && mkdir /data && chown cloud /data
+RUN useradd --system --create-home --uid 10001 cloud && mkdir /data /pgtls && chown cloud /data /pgtls
 
 WORKDIR /srv
 COPY backend/requirements.txt .

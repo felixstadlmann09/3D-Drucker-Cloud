@@ -13,7 +13,21 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 # 2) Einstellungsdatei anlegen, falls es noch keine gibt (vorhandene bleibt unverändert)
-[ -f .env ] || cp .env.example .env
+NEU=0
+[ -f .env ] || { cp .env.example .env; NEU=1; }
+
+# 2b) Datenbank: Eine neue Installation bekommt PostgreSQL (Passwort wird zufällig erzeugt, du gibst nichts ein).
+#     Eine bestehende Installation mit SQLite bleibt unverändert. Umstellen: ./migrate-to-postgres.sh
+if [ "$NEU" = 1 ] && [ ! -f data/drucker-cloud.sqlite3 ] && ! grep -q '^DATABASE_URL=' .env; then
+  PW=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')   # 48 zufällige Hex-Zeichen
+  {
+    echo "COMPOSE_PROFILES=postgres"
+    echo "POSTGRES_PASSWORD=$PW"
+    echo "DATABASE_URL=postgresql://drucker:$PW@postgres:5432/drucker?sslmode=verify-full&sslrootcert=/pgtls/server.crt"
+  } >> .env
+  chmod 600 .env
+  echo "Datenbank: PostgreSQL (verschlüsselt, nur intern erreichbar)."
+fi
 
 # 3) Datenordner anlegen. Der Container läuft als Benutzer 10001 und muss dort schreiben dürfen.
 mkdir -p data
