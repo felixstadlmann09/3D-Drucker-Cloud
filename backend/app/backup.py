@@ -28,6 +28,7 @@ def make_backup() -> dict:
             db.connect().backup(out)
     finally:
         out.close()
+    dest.chmod(0o600)  # nur der Dienst darf die Sicherung lesen
     old = sorted(backup_dir().glob("drucker-cloud-*.sqlite3"))
     for f in old[:-KEEP]:
         f.unlink(missing_ok=True)

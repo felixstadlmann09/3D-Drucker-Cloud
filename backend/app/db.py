@@ -4,7 +4,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from . import config
+from . import config, crypto
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS printers(
@@ -65,6 +65,10 @@ def connect() -> sqlite3.Connection:
     global _conn
     if _conn is None:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            config.DATA_DIR.chmod(0o700)  # Datenordner (Datenbank, Schlüssel, Zertifikat) nur für den Dienst
+        except OSError:
+            pass
         config.FILES_DIR.mkdir(parents=True, exist_ok=True)
         _conn = sqlite3.connect(config.DB_PATH, check_same_thread=False, isolation_level=None)
         _conn.row_factory = sqlite3.Row
@@ -106,9 +110,33 @@ def tx():
             raise
 
 
+SECRET_COLS = ("api_key", "cfg")      # Spalten, die verschlüsselt gespeichert werden
+SECRET_SETTINGS = ("api_key",)        # Einstellungen, die verschlüsselt gespeichert werden
+
+
 def q(sql: str, args=()) -> list[dict]:
     with _lock:
-        return [dict(r) for r in connect().execute(sql, args).fetchall()]
+        rows = [dict(r) for r in connect().execute(sql, args).fetchall()]
+    for r in rows:
+        for c in SECRET_COLS:
+            if c in r and crypto.is_encrypted(r[c]):
+                r[c] = crypto.dec(r[c])
+    return rows
+
+
+def migrate_secrets():
+    """Verschlüsselt beim Start alles, was aus älteren Versionen noch im Klartext in der Datenbank steht."""
+    c = connect()
+    with _lock:
+        for t in ("printers", "notify"):
+            col = "api_key" if t == "printers" else "cfg"
+            for r in c.execute(f"SELECT id,{col} AS v FROM {t}").fetchall():
+                if r["v"] and not crypto.is_encrypted(r["v"]):
+                    c.execute(f"UPDATE {t} SET {col}=? WHERE id=?", (crypto.enc(r["v"]), r["id"]))
+        for k in SECRET_SETTINGS:
+            r = c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+            if r and r["value"] and not crypto.is_encrypted(r["value"]):
+                c.execute("UPDATE settings SET value=? WHERE key=?", (crypto.enc(r["value"]), k))
 
 
 def one(sql: str, args=()) -> dict | None:
@@ -123,10 +151,14 @@ def run(sql: str, args=()) -> int:
 
 def get_setting(key: str, default: str = "") -> str:
     r = one("SELECT value FROM settings WHERE key=?", (key,))
-    return r["value"] if r else default
+    if not r:
+        return default
+    return crypto.dec(r["value"]) if key in SECRET_SETTINGS else r["value"]
 
 
 def set_setting(key: str, value: str):
+    if key in SECRET_SETTINGS:
+        value = crypto.enc(value)
     run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
 

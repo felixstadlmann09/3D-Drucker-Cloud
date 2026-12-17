@@ -26,12 +26,15 @@ docker compose up -d --build
 PORT=$(grep -E '^PORT=' .env | cut -d= -f2); PORT=${PORT:-8080}
 echo -n "Warte auf den Start"
 for _ in $(seq 1 40); do
-  if curl -fs "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then echo " – läuft."; break; fi
+  # -k: Das Zertifikat ist selbst erzeugt, die Prüfung läuft nur gegen den eigenen Server
+  if curl -fsk "https://127.0.0.1:${PORT}/health" >/dev/null 2>&1 || curl -fs "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then echo " – läuft."; break; fi
   echo -n "."; sleep 1
 done
 
 echo
-echo "Drucker-Cloud ist installiert. Öffne im Browser:  http://<Adresse-dieses-Servers>:${PORT}"
+SCHEME=https; grep -qiE '^TLS=off' .env && SCHEME=http
+echo "Drucker-Cloud ist installiert. Öffne im Browser:  ${SCHEME}://<Adresse-dieses-Servers>:${PORT}"
+[ "$SCHEME" = https ] && echo "Der Browser warnt einmal vor dem selbst erzeugten Zertifikat. Das ist normal, siehe docs/INSTALLATION.md."
 if [ -f data/ERSTES_PASSWORT.txt ]; then
   echo "Dein Passwort (nur beim ersten Start erzeugt):"
   cat data/ERSTES_PASSWORT.txt

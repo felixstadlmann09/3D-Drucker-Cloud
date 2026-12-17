@@ -18,3 +18,9 @@ SIM_SPEEDUP = float(os.environ.get("SIM_SPEEDUP", "30"))
 SLICER_URL = os.environ.get("SLICER_URL", "")
 # Cookie nur über HTTPS senden? Im Heimnetz meist HTTP, daher aus.
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "off").lower() == "on"
+# HTTPS direkt im Dienst (Standard an). "off" nur hinter einem eigenen Proxy, der selbst HTTPS spricht.
+TLS = os.environ.get("TLS", "on").lower() != "off"
+TLS_NAMES = [n.strip() for n in os.environ.get("TLS_NAMES", "").split(",") if n.strip()]
+# Hauptschlüssel für gespeicherte Geheimnisse. Leer = Datei data/secret.key (wird automatisch angelegt).
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+KEY_FILE = DATA_DIR / "secret.key"

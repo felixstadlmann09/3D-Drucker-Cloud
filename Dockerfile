@@ -20,7 +20,8 @@ EXPOSE 8080
 VOLUME /data
 
 # Der Container gilt als gesund, wenn /health antwortet.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3).status==200 else 1)"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
+  CMD ["python", "-m", "app.serve", "--health"]
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
+# Startet den Dienst mit HTTPS (Zertifikat wird beim ersten Start erzeugt, TLS=off schaltet es ab).
+CMD ["python", "-m", "app.serve"]
