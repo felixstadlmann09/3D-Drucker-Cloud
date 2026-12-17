@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.3.0 (17.12.2026)
+- **Produktion:** Serien mit Stückzahl anlegen (eine oder mehrere Dateien), per Klick starten. Die Cloud verteilt die Stück ausgewogen auf alle Drucker der Art, druckt Fehlschläge nach und pausiert bei zu wenig Material.
+- **Auswurf-Automatik** pro Drucker (Bandroboter, Plattenwechsler): Nur dort startet das nächste Stück ohne Bestätigung. Alle anderen warten auf „Druckbett ist leer“.
+- **Plugins für Drucker-Adapter** (`data/plugins/`), Anleitung in `docs/ADAPTER.md`, Beispiel in `plugins-example/`. Bambu Lab bleibt gesperrt.
+- Verbindungsarten im Druckerformular kommen jetzt vom Server (`GET /v1/links`).
+- Alte Datenbanken werden beim Start automatisch um neue Spalten ergänzt.
+
 ## 0.2.0 (17.12.2026)
 - 3D-Vorschau aus dem G-Code: Das Objekt wächst mit dem Druck, die Düse läuft mit. Schichtregler, Drehen per Maus.
 - Kameraansicht mit Bauraum und Druckkopf (als Simulation gekennzeichnet); echte Kamera, sobald verbunden.

@@ -77,7 +77,7 @@ def stock_check(file: dict, pid: int | None) -> dict:
     return {"ok": ok, "text": t + " " + where, "spool": m["id"]}
 
 
-async def start_job(pid: int, file_id: int) -> dict:
+async def start_job(pid: int, file_id: int, queue_id: int | None = None) -> dict:
     p = printer(pid)
     f = db.one("SELECT * FROM files WHERE id=?", (file_id,))
     if not p or not f: raise AdapterError("Drucker oder Datei nicht gefunden.")
@@ -93,9 +93,14 @@ async def start_job(pid: int, file_id: int) -> dict:
     await adapter_for(p, f).start(f["name"], path)
     CLEARED.discard(pid)
     spool = active_spool(f, pid)
+    qrow = db.one("SELECT * FROM queue WHERE id=?", (queue_id,)) if queue_id else None
     RUN[pid] = {"file_id": f["id"], "name": f["name"], "started": time.time(), "tick": time.time(), "progress": 0.0,
-                "grams": f["grams"], "mat": spool["id"] if spool else None, "kind": f["kind"]}
-    db.run("DELETE FROM queue WHERE file_id=? AND printer_id=?", (f["id"], pid))
+                "grams": f["grams"], "mat": spool["id"] if spool else None, "kind": f["kind"],
+                "batch_id": qrow["batch_id"] if qrow else None}
+    if qrow:
+        db.run("DELETE FROM queue WHERE id=?", (queue_id,))
+    else:
+        db.run("DELETE FROM queue WHERE file_id=? AND printer_id=? AND batch_id IS NULL", (f["id"], pid))
     db.log_event(f"{p['short']} startet {f['name']}")
     return {"ok": True}
 
@@ -115,6 +120,9 @@ def _finish(pid: int, p: dict, ok: bool):
             if m["left"] > 150 >= left:
                 db.log_event(f"{m['material']} {m['color_name']} geht zur Neige")
     db.log_event(f"{p['short']} ist mit {r['name']} fertig" if ok else f"{r['name']} auf {p['short']} abgebrochen")
+    if r.get("batch_id"):
+        from . import production
+        production.after_print(r["batch_id"], ok)
 
 
 def _add_hours(pid: int, dt: float):
@@ -123,7 +131,7 @@ def _add_hours(pid: int, dt: float):
     db.run("UPDATE care SET since=since+? WHERE printer_id=?", (h, pid))
 
 
-async def poll_printer(p: dict):
+async def poll_printer(p: dict, auto: bool = True):
     pid = p["id"]
     try:
         st = (await adapter_for(p).status()).as_dict()
@@ -161,6 +169,10 @@ async def poll_printer(p: dict):
         h = TEMPS.setdefault(pid, deque(maxlen=400))
         if not h or now - h[-1][0] >= 9:
             h.append((now, st.get("nozzle", 0), st.get("bed", 0)))
+    if auto and p.get("auto_clear"):
+        from . import production
+        if await production.auto_step(p):
+            await poll_printer(printer(pid), auto=False)
 
 
 async def poll_all():

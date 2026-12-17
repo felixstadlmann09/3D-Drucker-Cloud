@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import auth, backup, config, db, gcodemeta, guard, preview, service
+from . import adapters, auth, backup, config, db, gcodemeta, guard, preview, production, service
 from .adapters import AdapterError
 
 public = APIRouter(prefix="/v1")
@@ -50,7 +50,8 @@ def logout(request: Request, response: Response):
 class PrinterIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: Literal["fdm", "resin"] = "fdm"
-    link: Literal["Moonraker", "OctoPrint", "PrusaLink", "Anycubic", "Creality", "Elegoo", "Datei", "Simulator"] = "Moonraker"
+    link: str = Field("Moonraker", max_length=40)
+    auto_clear: bool = False
     addr: str = Field("", max_length=200)
     cam: str = Field("", max_length=300)
     api_key: str = Field("", max_length=200)
@@ -66,6 +67,7 @@ def printer_out(p: dict) -> dict:
     fid = r.get("file_id") or ((db.one("SELECT id FROM files WHERE name=? ORDER BY id DESC", (st.get("file"),)) or {}).get("id") if st.get("file") else None)
     nxt = db.one("SELECT q.id, f.name FROM queue q JOIN files f ON f.id=q.file_id WHERE q.printer_id=? ORDER BY q.pos,q.id LIMIT 1", (p["id"],))
     return {**{k: p[k] for k in ("id", "name", "short", "kind", "link", "addr", "cam", "hours", "bed_x", "bed_y", "bed_z")},
+            "auto_clear": bool(p.get("auto_clear")),
             "has_key": bool(p["api_key"]), "live": st, "file_id": fid, "started": r.get("started"), "next": nxt,
             "materials": [{"id": m["id"], "material": m["material"], "color_name": m["color_name"]}
                           for m in db.q("SELECT * FROM materials WHERE at_type='printer' AND at_id=?", (p["id"],))]}
@@ -76,7 +78,15 @@ def printers():
     return [printer_out(p) for p in db.q("SELECT * FROM printers ORDER BY id")]
 
 
+@router.get("/links")
+def links():
+    """Verbindungsarten für das Formular, eingebaute und per Plugin nachinstallierte."""
+    return [{"name": n, "label": adapters.LABELS.get(n, n), "plugin": adapters.PLUGINS.get(n)} for n in adapters.LINKS]
+
+
 async def _guard(d: PrinterIn, api_key: str):
+    if d.link not in adapters.LINKS:
+        raise HTTPException(422, f"Unbekannte Verbindungsart: {d.link}")
     msg = guard.check_static(d.name, d.addr, d.link, d.cam) or await service.probe(d.link, d.addr, api_key)
     if msg: raise HTTPException(422, msg)
 
@@ -87,8 +97,8 @@ async def printer_add(d: PrinterIn):
     if d.link not in ("Simulator", "Datei", "Anycubic", "Creality", "Elegoo") and not d.addr.strip():
         raise HTTPException(422, "Adresse im Heimnetz fehlt.")
     name = d.name.strip()
-    pid = db.run("INSERT INTO printers(name,short,kind,link,addr,cam,api_key,bed_x,bed_y,bed_z,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                 (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), d.api_key, d.bed_x, d.bed_y, d.bed_z, time.time()))
+    pid = db.run("INSERT INTO printers(name,short,kind,link,addr,cam,api_key,bed_x,bed_y,bed_z,auto_clear,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), d.api_key, d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), time.time()))
     items = ([("FEP-Folie prüfen oder tauschen", 80, "care"), ("Resinwanne reinigen", 40, "care"), ("Z-Achse schmieren", 200, "care"),
               ("Belichtungszeit kalibrieren (Testdruck)", 100, "cal"), ("Bauplatte nivellieren", 150, "cal")] if d.kind == "resin" else
              [("Druckplatte gründlich reinigen", 50, "care"), ("Düse prüfen oder tauschen", 300, "care"), ("Druckbett kalibrieren (Z-Offset)", 150, "cal")])
@@ -104,8 +114,8 @@ async def printer_edit(pid: int, d: PrinterIn):
     p = not_found(service.printer(pid), "Drucker")
     key = d.api_key or p["api_key"]
     await _guard(d, key)
-    db.run("UPDATE printers SET name=?,short=?,link=?,addr=?,cam=?,api_key=?,bed_x=?,bed_y=?,bed_z=? WHERE id=?",
-           (d.name.strip(), (d.short or d.name).strip(), d.link, d.addr.strip(), d.cam.strip(), key, d.bed_x, d.bed_y, d.bed_z, pid))
+    db.run("UPDATE printers SET name=?,short=?,link=?,addr=?,cam=?,api_key=?,bed_x=?,bed_y=?,bed_z=?,auto_clear=? WHERE id=?",
+           (d.name.strip(), (d.short or d.name).strip(), d.link, d.addr.strip(), d.cam.strip(), key, d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), pid))
     await service.poll_printer(service.printer(pid))
     return printer_out(service.printer(pid))
 
@@ -116,7 +126,8 @@ def printer_del(pid: int):
     if service.view(pid).get("state") in service.BUSY:
         raise HTTPException(409, "Der Drucker arbeitet noch. Brich den Druck zuerst ab.")
     with db.tx() as c:
-        for t in ("queue", "care"):
+        c.execute("DELETE FROM queue WHERE printer_id=?", (pid,))
+        for t in ("care",):
             c.execute(f"DELETE FROM {t} WHERE printer_id=?", (pid,))
         c.execute("UPDATE files SET printer_id=NULL WHERE printer_id=?", (pid,))
         c.execute("UPDATE materials SET at_type='', at_id=NULL WHERE at_type='printer' AND at_id=?", (pid,))
@@ -285,6 +296,7 @@ def file_del(fid: int):
     f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
     with db.tx() as c:
         c.execute("DELETE FROM queue WHERE file_id=?", (fid,))
+        c.execute("DELETE FROM batch_files WHERE file_id=?", (fid,))
         c.execute("DELETE FROM files WHERE id=?", (fid,))
     (config.FILES_DIR / f["stored"]).unlink(missing_ok=True)
     (config.FILES_DIR / (f["stored"] + ".preview.json")).unlink(missing_ok=True)
@@ -373,12 +385,97 @@ def queue_move(qid: int, m: Move):
 async def start_next(pid: int):
     q = db.one("SELECT * FROM queue WHERE printer_id=? ORDER BY pos,id LIMIT 1", (pid,))
     if not q: raise HTTPException(404, "Die Warteschlange ist leer.")
-    return await start(pid, Start(file_id=q["file_id"]))
+    try:
+        await service.start_job(pid, q["file_id"], q["id"])
+    except AdapterError as e:
+        raise HTTPException(409, str(e))
+    await service.poll_printer(service.printer(pid))
+    return printer_out(service.printer(pid))
 
 
 @router.get("/history")
 def history():
     return db.q("SELECT * FROM history ORDER BY ended DESC LIMIT 300")
+
+
+# ───────────── Produktion (Serien) ─────────────
+class BatchIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    qty: int = Field(ge=1, le=10000)
+    file_ids: list[int] = Field(min_length=1, max_length=20)
+    requeue: bool = True
+    auto: bool = True
+
+
+def batch_out(b: dict) -> dict:
+    fs = production.files_of(b["id"])
+    c = production.counts(b)
+    open_n = max(0, b["qty"] - b["done"])
+    avg = (sum(f["secs"] or 3600 for f in fs) / len(fs)) if fs else 0
+    grams = (sum(f["grams"] or 0 for f in fs) / len(fs)) if fs else 0
+    return {**b, **c, "files": [{"id": f["id"], "name": f["name"], "kind": f["kind"]} for f in fs],
+            "secs_left": int(open_n * avg), "material_left": round(open_n * grams, 1),
+            "unit": "ml" if fs and fs[0]["kind"] == "resin" else "g"}
+
+
+def _batch(bid: int) -> dict:
+    return not_found(production.get(bid), "Serie")
+
+
+@router.get("/batches")
+def batches():
+    return [batch_out(b) for b in db.q("SELECT * FROM batches ORDER BY id DESC")]
+
+
+@router.post("/batches", status_code=201)
+def batch_add(d: BatchIn):
+    fs = [db.one("SELECT * FROM files WHERE id=?", (i,)) for i in dict.fromkeys(d.file_ids)]
+    if any(f is None for f in fs):
+        raise HTTPException(404, "Eine der Dateien gibt es nicht mehr.")
+    if len({f["kind"] for f in fs}) > 1:
+        raise HTTPException(422, "Eine Serie kann nicht FDM- und Resin-Dateien mischen.")
+    if not db.q("SELECT id FROM printers WHERE kind=?", (fs[0]["kind"],)):
+        raise HTTPException(422, "Für diese Dateiart gibt es keinen passenden Drucker.")
+    bid = db.run("INSERT INTO batches(name,qty,requeue,auto,created) VALUES(?,?,?,?,?)",
+                 (d.name.strip(), d.qty, int(d.requeue), int(d.auto), time.time()))
+    for f in fs:
+        db.run("INSERT INTO batch_files(batch_id,file_id) VALUES(?,?)", (bid, f["id"]))
+    db.log_event(f"Serie „{d.name.strip()}“ angelegt ({d.qty} Stück)")
+    return batch_out(production.get(bid))
+
+
+@router.post("/batches/{bid}/{action}")
+async def batch_action(bid: int, action: Literal["start", "pause", "resume", "stop", "redistribute"]):
+    b = _batch(bid)
+    if action in ("start", "resume"):
+        if b["status"] == "done":
+            raise HTTPException(409, "Die Serie ist schon fertig.")
+        db.run("UPDATE batches SET status='running', note='' WHERE id=?", (bid,))
+        production.dispatch(bid)
+        for p in db.q("SELECT * FROM printers WHERE auto_clear=1"):
+            await service.poll_printer(p)
+    elif action == "pause":
+        db.run("UPDATE batches SET status='paused' WHERE id=?", (bid,))
+    elif action == "stop":
+        db.run("DELETE FROM queue WHERE batch_id=?", (bid,))
+        db.run("UPDATE batches SET status='stopped' WHERE id=?", (bid,))
+    elif action == "redistribute":
+        db.run("DELETE FROM queue WHERE batch_id=?", (bid,))
+        if b["status"] == "running":
+            production.dispatch(bid)
+    return batch_out(production.get(bid))
+
+
+@router.delete("/batches/{bid}")
+def batch_del(bid: int):
+    b = _batch(bid)
+    if production.counts(b)["running"]:
+        raise HTTPException(409, "Ein Druck dieser Serie läuft noch. Stoppe die Serie und brich den Druck ab.")
+    with db.tx() as c:
+        c.execute("DELETE FROM queue WHERE batch_id=?", (bid,))
+        c.execute("DELETE FROM batch_files WHERE batch_id=?", (bid,))
+        c.execute("DELETE FROM batches WHERE id=?", (bid,))
+    return {"ok": True}
 
 
 # ───────────── Material, Trockner, Waage ─────────────
@@ -619,7 +716,7 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.2.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+    return {"version": "0.3.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None}
 
