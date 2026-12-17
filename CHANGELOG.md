@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.7.0 (17.12.2026)
+- **Eigenbau / Lego-Selbstbau:** neue Verbindung mit einer kleinen, offenen Schnittstelle (`docs/LEGO.md`) und einer fertigen Brücke für den Raspberry Pi (`tools/eigenbau-bridge/`, nur Python-Standardbibliothek). Vorlage für Lego-Motoren am Build HAT. Es gibt nach Recherche keinen offiziellen LEGO-3D-Drucker.
+- Wartungsaufgaben für Eigenbau-Drucker (Spiel in Verbindungen, Zahnräder, Maßtest).
+- Anleitung zum Drucken Lego-kompatibler Steine mit der Produktion.
+
 ## 0.6.0 (17.12.2026)
 - **PostgreSQL** als Datenbank. Neue Installationen bekommen es automatisch (zufälliges Passwort, nichts einzugeben). Bestehende Installationen stellt `./migrate-to-postgres.sh` um, alle Daten bleiben erhalten.
 - Verbindung zur Datenbank **verschlüsselt** (TLS 1.2+, `verify-full`) und nur intern im Docker-Netz erreichbar, Anmeldung mit scram-sha-256.
