@@ -1,5 +1,6 @@
 """Eigene Schnittstelle der Oberfläche (Präfix /v1). Alles außer Anmeldung braucht eine Sitzung."""
 import os
+import json
 import time
 import uuid
 from typing import Literal
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import adapters, auth, backup, config, db, gcodemeta, guard, preview, production, service
+from . import adapters, auth, backup, config, db, gcodemeta, guard, notify, preview, production, service
 from .adapters import AdapterError
 
 public = APIRouter(prefix="/v1")
@@ -25,17 +26,161 @@ def not_found(x, what="Eintrag"):
 # ───────────── Anmeldung ─────────────
 class Login(BaseModel):
     password: str
+    name: str = Field("admin", max_length=60)
 
 
 @public.get("/session")
 def session(request: Request):
-    return {"auth_required": config.AUTH, "logged_in": (not config.AUTH) or auth.valid_session(request.cookies.get(auth.COOKIE))}
+    u = auth.current_user(request)
+    return {"auth_required": config.AUTH, "logged_in": bool(u), "user": u}
 
 
 @public.post("/login")
 def login(body: Login, request: Request, response: Response):
-    token = auth.login(body.password, request.client.host if request.client else "?")
+    token = auth.login(body.name, body.password, request.client.host if request.client else "?")
     response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax", secure=config.COOKIE_SECURE, max_age=auth.SESSION_SECONDS)
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(request: Request):
+    return request.state.user
+
+
+class PwChange(BaseModel):
+    old: str
+    new: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/me/password")
+def me_password(d: PwChange, request: Request):
+    u = request.state.user
+    row = db.one("SELECT * FROM users WHERE id=?", (u["id"],))
+    if not row or not auth.check_pw(d.old, row["pw"]):
+        raise HTTPException(422, "Das alte Passwort stimmt nicht.")
+    db.run("UPDATE users SET pw=? WHERE id=?", (auth.hash_pw(d.new), u["id"]))
+    db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], request.cookies.get(auth.COOKIE, "")))  # andere Geräte abmelden
+    return {"ok": True}
+
+
+# ───────────── Benutzer (nur Admin) ─────────────
+admin = APIRouter(prefix="/v1", dependencies=[Depends(auth.require_user), Depends(auth.require_admin)])
+
+
+class UserIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[^\s<>&\"']+$")
+    password: str = Field(min_length=8, max_length=200)
+    role: Literal["admin", "operator", "viewer"] = "viewer"
+
+
+class UserEdit(BaseModel):
+    role: Literal["admin", "operator", "viewer"] | None = None
+    password: str | None = Field(None, min_length=8, max_length=200)
+
+
+def _user_out(u: dict) -> dict:
+    return {"id": u["id"], "name": u["name"], "role": u["role"], "role_text": auth.ROLE_TEXT[u["role"]], "created": u["created"]}
+
+
+def _admins() -> int:
+    return db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin'")["n"]
+
+
+@admin.get("/users")
+def users():
+    return [_user_out(u) for u in db.q("SELECT * FROM users ORDER BY id")]
+
+
+@admin.post("/users", status_code=201)
+def user_add(d: UserIn):
+    if db.one("SELECT id FROM users WHERE name=?", (d.name,)):
+        raise HTTPException(409, "Diesen Namen gibt es schon.")
+    uid = db.run("INSERT INTO users(name,pw,role,created) VALUES(?,?,?,?)", (d.name, auth.hash_pw(d.password), d.role, time.time()))
+    db.log_event(f"Konto „{d.name}“ angelegt ({d.role})")
+    return _user_out(db.one("SELECT * FROM users WHERE id=?", (uid,)))
+
+
+@admin.put("/users/{uid}")
+def user_edit(uid: int, d: UserEdit):
+    u = not_found(db.one("SELECT * FROM users WHERE id=?", (uid,)), "Konto")
+    if d.role and d.role != "admin" and u["role"] == "admin" and _admins() <= 1:
+        raise HTTPException(409, "Es muss mindestens ein Admin übrig bleiben.")
+    if d.role:
+        db.run("UPDATE users SET role=? WHERE id=?", (d.role, uid))
+    if d.password:
+        db.run("UPDATE users SET pw=? WHERE id=?", (auth.hash_pw(d.password), uid))
+        db.run("DELETE FROM sessions WHERE user_id=?", (uid,))
+    return _user_out(db.one("SELECT * FROM users WHERE id=?", (uid,)))
+
+
+@admin.delete("/users/{uid}")
+def user_del(uid: int, request: Request):
+    u = not_found(db.one("SELECT * FROM users WHERE id=?", (uid,)), "Konto")
+    if u["id"] == request.state.user["id"]:
+        raise HTTPException(409, "Du kannst dich nicht selbst löschen.")
+    if u["role"] == "admin" and _admins() <= 1:
+        raise HTTPException(409, "Es muss mindestens ein Admin übrig bleiben.")
+    db.run("DELETE FROM sessions WHERE user_id=?", (uid,))
+    db.run("DELETE FROM users WHERE id=?", (uid,))
+    db.log_event(f"Konto „{u['name']}“ gelöscht")
+    return {"ok": True}
+
+
+# ───────────── Benachrichtigungen (nur Admin) ─────────────
+class NotifyIn(BaseModel):
+    kind: Literal["discord", "ntfy", "email", "webhook"]
+    name: str = Field(min_length=1, max_length=60)
+    cfg: dict[str, str] = {}
+    on_done: bool = True
+    on_error: bool = True
+    on_low: bool = True
+    enabled: bool = True
+
+
+def _cfg_merge(kind: str, new: dict, old: dict) -> dict:
+    spec = notify.FIELDS[kind]
+    out = {}
+    for k, secret in spec.items():
+        v = (new.get(k) or "").strip()
+        out[k] = v if v or not secret else old.get(k, "")  # leeres Geheimfeld = behalten
+    return out
+
+
+@admin.get("/notify")
+def notify_list():
+    return {"channels": [notify.public(c) for c in db.q("SELECT * FROM notify ORDER BY id")], "kinds": notify.KINDS}
+
+
+@admin.post("/notify", status_code=201)
+def notify_add(d: NotifyIn):
+    cid = db.run("INSERT INTO notify(kind,name,cfg,on_done,on_error,on_low,enabled) VALUES(?,?,?,?,?,?,?)",
+                 (d.kind, d.name.strip(), json.dumps(_cfg_merge(d.kind, d.cfg, {})), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled)))
+    return notify.public(db.one("SELECT * FROM notify WHERE id=?", (cid,)))
+
+
+@admin.put("/notify/{cid}")
+def notify_edit(cid: int, d: NotifyIn):
+    c = not_found(db.one("SELECT * FROM notify WHERE id=?", (cid,)), "Kanal")
+    cfg = _cfg_merge(c["kind"], d.cfg, json.loads(c["cfg"] or "{}"))
+    db.run("UPDATE notify SET name=?,cfg=?,on_done=?,on_error=?,on_low=?,enabled=? WHERE id=?",
+           (d.name.strip(), json.dumps(cfg), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled), cid))
+    return notify.public(db.one("SELECT * FROM notify WHERE id=?", (cid,)))
+
+
+@admin.delete("/notify/{cid}")
+def notify_del(cid: int):
+    not_found(db.one("SELECT * FROM notify WHERE id=?", (cid,)), "Kanal")
+    db.run("DELETE FROM notify WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+@admin.post("/notify/{cid}/test")
+async def notify_test(cid: int):
+    c = not_found(db.one("SELECT * FROM notify WHERE id=?", (cid,)), "Kanal")
+    try:
+        await notify.deliver(c["kind"], json.loads(c["cfg"] or "{}"), "Test von der Drucker-Cloud", "Wenn du das liest, funktioniert diese Benachrichtigung.")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     return {"ok": True}
 
 
@@ -91,7 +236,7 @@ async def _guard(d: PrinterIn, api_key: str):
     if msg: raise HTTPException(422, msg)
 
 
-@router.post("/printers", status_code=201)
+@admin.post("/printers", status_code=201)
 async def printer_add(d: PrinterIn):
     await _guard(d, d.api_key)
     if d.link not in ("Simulator", "Datei", "Anycubic", "Creality", "Elegoo") and not d.addr.strip():
@@ -109,7 +254,7 @@ async def printer_add(d: PrinterIn):
     return printer_out(service.printer(pid))
 
 
-@router.put("/printers/{pid}")
+@admin.put("/printers/{pid}")
 async def printer_edit(pid: int, d: PrinterIn):
     p = not_found(service.printer(pid), "Drucker")
     key = d.api_key or p["api_key"]
@@ -120,7 +265,7 @@ async def printer_edit(pid: int, d: PrinterIn):
     return printer_out(service.printer(pid))
 
 
-@router.delete("/printers/{pid}")
+@admin.delete("/printers/{pid}")
 def printer_del(pid: int):
     p = not_found(service.printer(pid), "Drucker")
     if service.view(pid).get("state") in service.BUSY:
@@ -707,7 +852,7 @@ def overview():
 
 @router.get("/slicer")
 def slicer_info(request: Request):
-    return {"api_key": db.get_setting("api_key"), "cloud_slicer": bool(config.SLICER_URL),
+    return {"api_key": db.get_setting("api_key") if request.state.user["role"] != "viewer" else "", "cloud_slicer": bool(config.SLICER_URL),
             "base_url": str(request.base_url).rstrip("/")}
 
 
@@ -716,11 +861,11 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.3.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+    return {"version": "0.4.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None}
 
 
-@router.post("/system/backup", status_code=201)
+@admin.post("/system/backup", status_code=201)
 def system_backup():
     return backup.make_backup()

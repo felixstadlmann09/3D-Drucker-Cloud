@@ -5,12 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drucker-Cloud</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%230B5FD6' stroke-width='1.5' stroke-linejoin='round'%3E%3Cpath d='M10 2.500l7 3.500l-7 3.500l-7-3.500z'/%3E%3Cpath d='M3 10l7 3.500l7-3.500'/%3E%3Cpath d='M3 14l7 3.500l7-3.500'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14181d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drucker-Cloud">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="login" hidden>
   <form id="loginform" class="card" style="max-width:380px;margin:12vh auto;padding:24px;display:flex;flex-direction:column;gap:16px">
     <h1 style="margin:0;font-size:20px">Drucker-Cloud</h1>
+    <label>Name<input class="f" id="nm" type="text" autocomplete="username" value="admin" required></label>
     <label>Passwort<input class="f" id="pw" type="password" autocomplete="current-password" required></label>
     <p id="loginerr" role="alert" style="margin:0;color:#B3261E"></p>
     <button class="b p" type="submit">Anmelden</button>
@@ -20,6 +26,7 @@
   <header class="dk">
     <div class="brand"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"><path d="M10 2.500l7 3.500l-7 3.500l-7-3.500z"/><path d="M3 10l7 3.500l7-3.500"/><path d="M3 14l7 3.500l7-3.500"/></svg>Drucker-Cloud</div>
     <div style="flex:1"></div>
+    <span id="who" class="mute" style="color:#C9D1D9;font-size:14px"></span>
     <button class="b q lo" id="logout" style="color:#C9D1D9">Abmelden</button>
     <time id="clock"></time>
   </header>
@@ -33,5 +40,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="preview3d.js"></script>
 <script src="app.js"></script>
+<script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 </body>
 </html>

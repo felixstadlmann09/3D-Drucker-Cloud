@@ -2,7 +2,9 @@
 /* Drucker-Cloud Oberfläche. Kein Build-Schritt, keine externen Dateien. Alle Texte deutsch. */
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { view: 'home', pid: null, d: {}, q: '', filter: 'all', cf: 'all', info: null, look: 'cam', ang: 0.62, scrub: null, camFail: {} };
+const S = { me: null, view: 'home', pid: null, d: {}, q: '', filter: 'all', cf: 'all', info: null, look: 'cam', ang: 0.62, scrub: null, camFail: {} };
+const ROLE = { admin: 'Admin', operator: 'Bediener', viewer: 'Nur ansehen' };
+const VIEW_OK = new Set(['close', 'go', 'printer', 'filter', 'search', 'look', 'live', 'scrub', 'rot', 'copy', 'newjob', 'me_pw']);
 const BUSY = ['printing', 'heating', 'paused'];
 const STATUS = { printing: ['Druckt', '#1E8E4E'], heating: ['Heizt auf', '#C25E00'], paused: ['Pausiert', '#D08700'], done: ['Fertig', '#0B5FD6'], cancelled: ['Abgebrochen', '#C93C37'], idle: ['Bereit', '#7A848E'], offline: ['Nicht erreichbar', '#C93C37'], error: ['Fehler', '#C93C37'], unknown: ['Ohne Live-Daten', '#7A848E'] };
 const LINKS = [['Moonraker', 'Klipper (Moonraker)'], ['OctoPrint', 'OctoPrint'], ['PrusaLink', 'PrusaLink'], ['Datei', 'Nur Dateiweg (ohne Live-Daten)'], ['Anycubic', 'Anycubic (Dateiweg)'], ['Creality', 'Creality (Dateiweg)'], ['Elegoo', 'Elegoo (Dateiweg)'], ['Simulator', 'Simulator (zum Ausprobieren)']];
@@ -30,10 +32,10 @@ async function api(method, path, body, raw) {
 const act = async (fn, ok) => { try { const r = await fn(); if (ok) toast(ok); await refresh(true); return r; } catch (e) { toast(e.message, true); } };
 
 /* ───────── Anmeldung ───────── */
-function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; $('#pw').focus(); }
+function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; $('#nm').value = localStorage.getItem('dc_name') || 'admin'; $('#pw').focus(); }
 $('#loginform').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api('POST', '/login', { password: $('#pw').value }); $('#pw').value = ''; $('#loginerr').textContent = ''; start(); } catch (x) { $('#loginerr').textContent = x.message; }
+  try { const nm = $('#nm').value.trim() || 'admin'; await api('POST', '/login', { name: nm, password: $('#pw').value }); localStorage.setItem('dc_name', nm); $('#pw').value = ''; $('#loginerr').textContent = ''; start(); } catch (x) { $('#loginerr').textContent = x.message; }
 };
 $('#logout').onclick = async () => { await api('POST', '/logout'); showLogin(); };
 
@@ -49,7 +51,7 @@ async function load() {
   if (v === 'material') { need.materials = '/materials'; need.dryers = '/dryers'; need.scale = '/scale/last'; }
   if (v === 'care') { need.care = '/care'; need.parts = '/parts'; }
   if (v === 'slicer') need.slicer = '/slicer';
-  if (v === 'system') need.system = '/system';
+  if (v === 'system') { need.system = '/system'; if (S.me && S.me.role === 'admin') { need.users = '/users'; need.notify = '/notify'; } }
   if (v === 'printer') { need.files = '/files'; need.temps = `/printers/${S.pid}/temps`; }
   const keys = Object.keys(need), res = await Promise.all(keys.map((k) => api('GET', need[k])));
   keys.forEach((k, i) => (S.d[k] = res[i]));
@@ -89,7 +91,7 @@ function draw() {
   paintAll(performance.now());  // sofort malen, damit die Flächen nicht kurz leer sind
 }
 function bind(root) {
-  root.querySelectorAll('[data-a]').forEach((el) => { el.onclick = (e) => { const f = A[el.dataset.a]; if (f) { e.preventDefault(); f(el.dataset, el); } }; });
+  root.querySelectorAll('[data-a]').forEach((el) => { el.onclick = (e) => { const f = A[el.dataset.a]; if (f) { e.preventDefault(); if (S.me && S.me.role === 'viewer' && !VIEW_OK.has(el.dataset.a)) { toast('Dein Konto darf nur ansehen.', true); return; } f(el.dataset, el); } }; });
   root.querySelectorAll('[data-chg]').forEach((el) => { el.onchange = () => A[el.dataset.chg](el.dataset, el); });
   root.querySelectorAll('[data-inp]').forEach((el) => { el.oninput = () => A[el.dataset.inp](el.dataset, el); });
 }
@@ -217,13 +219,43 @@ function pgHistory() {
 }
 
 const mb = (n) => (n / 1048576).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+function accountCards() {
+  const me = `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">Mein Konto</span><span>${esc(S.me.name)} · ${ROLE[S.me.role]}</span></div><div class="pad row" style="gap:12px"><button class="b" data-a="me_pw">Passwort ändern</button><button class="b" data-a="app_install" id="inst" ${window.dcInstall ? "" : "hidden"}>Als App installieren</button><span class="mute" style="flex:1 1 280px">Auf dem Handy: im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann öffnet sich die Cloud wie eine App.</span></div></section>`;
+  if (S.me.role !== 'admin' || !S.d.users) return me;
+  const us = S.d.users, ns = S.d.notify;
+  const usr = `<section class="card"><div class="ch" style="align-items:center"><span style="color:var(--ink);font-weight:600">Benutzer</span><button class="b p" data-a="uadd">Benutzer hinzufügen</button></div><div class="sc"><table class="t" style="min-width:560px"><thead><tr><th>Name</th><th>Rolle</th><th style="width:200px">Aktion</th></tr></thead><tbody>${us.map((u) => `<tr><th>${esc(u.name)}${u.id === S.me.id ? '<span class="tag">Du</span>' : ''}</th><td>${esc(u.role_text)}</td><td><div class="row" style="gap:6px"><button class="b" data-a="uedit" data-id="${u.id}">Ändern</button>${u.id === S.me.id ? '' : `<button class="b q d" data-a="udel" data-id="${u.id}" aria-label="${esc(u.name)} löschen">✕</button>`}</div></td></tr>`).join('')}</tbody></table></div></section>`;
+  const nf = (c) => [c.on_done && 'Fertig', c.on_error && 'Fehler', c.on_low && 'Material knapp'].filter(Boolean).join(', ') || 'nichts';
+  const nty = `<section class="card"><div class="ch" style="align-items:center"><span style="color:var(--ink);font-weight:600">Benachrichtigungen</span><button class="b p" data-a="nadd">Kanal hinzufügen</button></div><div class="sc"><table class="t" style="min-width:640px"><thead><tr><th>Kanal</th><th>Meldet</th><th>Status</th><th style="width:240px">Aktion</th></tr></thead><tbody>${ns.channels.map((c) => `<tr><th>${esc(c.name)}<div class="mute" style="font-weight:400">${esc(c.kind_name)}</div></th><td>${nf(c)}</td><td><span class="row" style="gap:8px;flex-wrap:nowrap">${dot(c.enabled ? '#1E8E4E' : '#7A848E')}${c.enabled ? 'Aktiv' : 'Aus'}</span></td><td><div class="row" style="gap:6px"><button class="b" data-a="ntest" data-id="${c.id}">Test senden</button><button class="b" data-a="nedit" data-id="${c.id}">Ändern</button><button class="b q d" data-a="ndel" data-id="${c.id}" aria-label="${esc(c.name)} löschen">✕</button></div></td></tr>`).join('')}</tbody></table></div>${ns.channels.length ? '' : '<p class="mute" style="margin:0;padding:12px 16px 18px">Noch kein Kanal. Du bekommst Nachrichten bei Druckende, Fehlern und knappem Material, zum Beispiel aufs Handy (ntfy), per E-Mail oder in Discord.</p>'}</section>`;
+  return me + usr + nty;
+}
+function userForm(u) {
+  const v = u ? { name: u.name, role: u.role, password: '' } : { name: '', role: 'viewer', password: '' };
+  form({ title: u ? 'Benutzer ändern: ' + u.name : 'Benutzer hinzufügen', text: 'Das Passwort braucht mindestens 8 Zeichen. Du gibst es dem Benutzer weiter, es wird nur als Hash gespeichert.', v,
+    fields: [...(u ? [] : [{ key: 'name', label: 'Name', need: 1, wide: 1 }]), { key: 'role', label: 'Rolle', wide: 1, opts: [['viewer', 'Nur ansehen'], ['operator', 'Bediener'], ['admin', 'Admin']] }, { key: 'password', label: u ? 'Neues Passwort (leer = behalten)' : 'Passwort', type: 'password', need: !u, wide: 1 }],
+    save: async (x) => { if (u) await api('PUT', '/users/' + u.id, { role: x.role, password: x.password || null }); else await api('POST', '/users', { name: x.name.trim(), password: x.password, role: x.role }); toast('Gespeichert'); } });
+}
+const NF = { discord: [{ key: 'url', label: 'Discord-Webhook-Adresse', secret: 1, hint: 'Servereinstellungen, Integrationen, Webhooks' }], ntfy: [{ key: 'url', label: 'Adresse mit Thema', hint: 'z. B. https://ntfy.sh/mein-geheimes-thema', need: 1 }, { key: 'token', label: 'Zugangstoken (nur wenn dein ntfy es verlangt)', secret: 1 }], webhook: [{ key: 'url', label: 'Adresse', secret: 1, hint: 'Die Cloud schickt dorthin eine JSON-Nachricht' }], email: [{ key: 'host', label: 'Mailserver (SMTP)', need: 1 }, { key: 'port', label: 'Port', hint: 'leer = passend zur Verschlüsselung' }, { key: 'security', label: 'Verschlüsselung', opts: [['starttls', 'STARTTLS (587)'], ['ssl', 'SSL (465)'], ['none', 'Keine']], wide: 1 }, { key: 'user', label: 'Benutzername beim Mailserver' }, { key: 'password', label: 'Passwort', secret: 1 }, { key: 'sender', label: 'Absender', need: 1 }, { key: 'to', label: 'Empfänger', need: 1 }] };
+function notifyForm(c) {
+  const v = c ? { kind: c.kind, name: c.name, on_done: c.on_done, on_error: c.on_error, on_low: c.on_low, enabled: c.enabled, ...c.cfg } : { kind: 'ntfy', name: '', on_done: true, on_error: true, on_low: true, enabled: true, security: 'starttls' };
+  if (c && c.kind === 'email' && !v.security) v.security = 'starttls';
+  const yn = (key, label) => ({ key, label, wide: 1, opts: [['true', 'Ja'], ['false', 'Nein']] });
+  form({ title: c ? 'Kanal ändern' : 'Kanal hinzufügen', text: 'Die Zugangsdaten bleiben auf deinem Server und gehen nur an diesen Dienst.', v,
+    fields: (x) => [...(c ? [] : [{ key: 'kind', label: 'Art', wide: 1, opts: [['ntfy', 'Handy-Push (ntfy)'], ['discord', 'Discord'], ['email', 'E-Mail'], ['webhook', 'Webhook']] }]), { key: 'name', label: 'Name', need: 1, wide: 1 },
+      ...NF[x.kind].map((f) => ({ ...f, type: f.secret ? 'password' : undefined, hint: f.secret && c && c.secret_set[f.key] ? 'gespeichert, leer lassen = behalten' : f.hint, wide: f.wide || (x.kind !== 'email') })),
+      yn('on_done', 'Bei „Druck fertig“ melden'), yn('on_error', 'Bei Fehler oder Abbruch melden'), yn('on_low', 'Bei knappem Material melden'), yn('enabled', 'Kanal ist aktiv')],
+    save: async (x) => { const cfg = {}; NF[x.kind].forEach((f) => { cfg[f.key] = String(x[f.key] ?? ''); }); const b = { kind: x.kind, name: x.name, cfg, on_done: x.on_done === true || x.on_done === 'true', on_error: x.on_error === true || x.on_error === 'true', on_low: x.on_low === true || x.on_low === 'true', enabled: x.enabled === true || x.enabled === 'true' }; c ? await api('PUT', '/notify/' + c.id, b) : await api('POST', '/notify', b); toast('Gespeichert. Mit „Test senden“ prüfst du den Kanal.'); } });
+}
+function pwForm() {
+  const v = { old: '', new: '' };
+  form({ title: 'Passwort ändern', text: 'Auf allen anderen Geräten wirst du danach abgemeldet.', v, fields: [{ key: 'old', label: 'Altes Passwort', type: 'password', need: 1, wide: 1 }, { key: 'new', label: 'Neues Passwort (mindestens 8 Zeichen)', type: 'password', need: 1, wide: 1 }], save: async (x) => { await api('POST', '/me/password', { old: x.old, new: x.new }); toast('Passwort geändert'); } });
+}
 function pgSystem() {
   const y = S.d.system, c = y.counts;
   return head('System', `<button class="b p" data-a="backup">Sicherung jetzt erstellen</button>`) +
     `<div class="flex"><section class="card" style="flex:1 1 320px"><h2>Datenbank</h2><dl class="facts pad" style="margin:0;grid-template-columns:repeat(2,minmax(0,1fr))"><div><dt>Art</dt><dd>${esc(y.database)}</dd></div><div><dt>Größe</dt><dd>${mb(y.db_size)}</dd></div><div><dt>Hochgeladene Dateien</dt><dd>${mb(y.files_size)}</dd></div><div><dt>Version</dt><dd>${esc(y.version)}</dd></div><div><dt>Drucker</dt><dd>${c.printers}</dd></div><div><dt>Dateien</dt><dd>${c.files}</dd></div><div><dt>Material</dt><dd>${c.materials}</dd></div><div><dt>Abgeschlossene Drucke</dt><dd>${c.history}</dd></div></dl></section>
     <section class="card" style="flex:2 1 420px"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherungen</span><span>${y.last_backup ? 'zuletzt ' + tm(y.last_backup) : 'noch keine'}</span></div><div class="pad col" style="gap:8px"><p class="mute" style="margin:0">Die Datenbank wird jeden Tag automatisch im Hintergrund gesichert. Die letzten 7 Kopien bleiben im Ordner <code>data/backups</code> auf dem Server.</p>
     <div class="sc"><table class="t" style="min-width:380px"><tbody>${y.backups.map((b) => `<tr><th>${esc(b.name)}</th><td>${mb(b.size)}</td><td>${tm(b.at)}</td></tr>`).join('') || '<tr><td class="mute">Noch keine Sicherung.</td></tr>'}</tbody></table></div></div></section></div>
-    <section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
+    ${accountCards()}<section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
 }
 
 /* ───────── 3D-Vorschau und Kamera ───────── */
@@ -287,12 +319,13 @@ function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''
 function confirmBox(title, text, yes, fn) { modal(`<div><h2>${esc(title)}</h2><p>${esc(text)}</p></div><div class="row" style="justify-content:flex-end"><button class="b" data-a="close">Zurück</button><button class="b d" id="cy">${esc(yes)}</button></div>`); $('#cy').onclick = () => { closeModal(); fn(); }; }
 /* Allgemeines Formular. fields: {key,label,type,hint,opts,wide,need} */
 function form({ title, text, v, fields, yes = 'Speichern', save, del, extra = '', onchange }) {
-  const draw = () => { $('#modal .dlg')?.remove(); modal(`<div><h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}</div>${typeof extra === 'function' ? extra() : extra}<form id="ff" class="fields" novalidate>${fields.map((f) => f.opts ? `<div class="wide"><div style="margin-bottom:6px">${esc(f.label)}</div><div class="seg" role="group" aria-label="${esc(f.label)}">${f.opts.map(([o, l]) => `<button type="button" class="s ${String(v[f.key]) === String(o) ? 'on' : ''}" aria-pressed="${String(v[f.key]) === String(o)}" data-o="${esc(f.key)}" data-v="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>` : `<label class="${f.wide ? 'wide' : ''}">${esc(f.label)}<input class="f" name="${f.key}" type="${f.type || 'text'}" ${f.type === 'number' ? 'min="0" step="any"' : ''} placeholder="${esc(f.hint || '')}" value="${esc(v[f.key] ?? '')}"></label>`).join('')}</form><p id="ferr" role="alert" style="margin:0;color:#B3261E"></p><div class="row" style="justify-content:flex-end">${del ? '<button class="b q d" id="fdl" style="margin-right:auto">Entfernen</button>' : ''}<button class="b" data-a="close">Schließen</button><button class="b p" id="fok">${esc(yes)}</button></div>`);
+  const F = () => (typeof fields === 'function' ? fields(v) : fields);
+  const draw = () => { $('#modal .dlg')?.remove(); modal(`<div><h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}</div>${typeof extra === 'function' ? extra() : extra}<form id="ff" class="fields" novalidate>${F().map((f) => f.opts ? `<div class="wide"><div style="margin-bottom:6px">${esc(f.label)}</div><div class="seg" role="group" aria-label="${esc(f.label)}">${f.opts.map(([o, l]) => `<button type="button" class="s ${String(v[f.key]) === String(o) ? 'on' : ''}" aria-pressed="${String(v[f.key]) === String(o)}" data-o="${esc(f.key)}" data-v="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>` : `<label class="${f.wide ? 'wide' : ''}">${esc(f.label)}<input class="f" name="${f.key}" type="${f.type || 'text'}" ${f.type === 'number' ? 'min="0" step="any"' : ''} placeholder="${esc(f.hint || '')}" value="${esc(v[f.key] ?? '')}"></label>`).join('')}</form><p id="ferr" role="alert" style="margin:0;color:#B3261E"></p><div class="row" style="justify-content:flex-end">${del ? '<button class="b q d" id="fdl" style="margin-right:auto">Entfernen</button>' : ''}<button class="b" data-a="close">Schließen</button><button class="b p" id="fok">${esc(yes)}</button></div>`);
     const root = $('#modal'), sync = () => root.querySelectorAll('#ff input').forEach((i) => { v[i.name] = i.type === 'number' ? (i.value === '' ? '' : +i.value) : i.value; });
     root.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => { sync(); v[b.dataset.o] = b.dataset.v === 'true' ? true : b.dataset.v === 'false' ? false : b.dataset.v; onchange && onchange(b.dataset.o, v); draw(); }));
     root.querySelectorAll('#ff input').forEach((i) => (i.oninput = () => { sync(); onchange && onchange(i.name, v, true); }));
     $('#ff').onsubmit = (e) => { e.preventDefault(); $('#fok').click(); };
-    $('#fok').onclick = async () => { sync(); const miss = fields.find((f) => f.need && !String(v[f.key] ?? '').trim()); if (miss) { $('#ferr').textContent = miss.label + ' fehlt noch.'; return; } try { await save(v); closeModal(); await refresh(true); } catch (e) { $('#ferr').textContent = e.message; } };
+    $('#fok').onclick = async () => { sync(); const miss = F().find((f) => f.need && !String(v[f.key] ?? '').trim()); if (miss) { $('#ferr').textContent = miss.label + ' fehlt noch.'; return; } try { await save(v); closeModal(); await refresh(true); } catch (e) { $('#ferr').textContent = e.message; } };
     if (del) $('#fdl').onclick = async () => { try { await del(); closeModal(); await refresh(true); } catch (e) { $('#ferr').textContent = e.message; } };
   };
   draw();
@@ -377,6 +410,13 @@ const A = {
   live: () => { S.scrub = null; },
   scrub: (d, el) => { S.scrub = +el.value; },
   rot: (d) => { S.ang += +d.v; },
+  uadd: () => userForm(), uedit: (d) => userForm(S.d.users.find((u) => u.id === +d.id)),
+  udel: (d) => confirmBox('Benutzer löschen?', 'Das Konto kann sich danach nicht mehr anmelden.', 'Löschen', () => act(() => api('DELETE', '/users/' + d.id), 'Benutzer gelöscht')),
+  nadd: () => notifyForm(), nedit: (d) => notifyForm(S.d.notify.channels.find((c) => c.id === +d.id)),
+  ndel: (d) => confirmBox('Kanal löschen?', 'Danach kommen keine Nachrichten mehr dorthin.', 'Löschen', () => act(() => api('DELETE', '/notify/' + d.id), 'Kanal gelöscht')),
+  ntest: (d) => act(() => api('POST', `/notify/${d.id}/test`), 'Testnachricht gesendet. Schau auf dem Handy oder im Dienst nach.'),
+  me_pw: pwForm,
+  app_install: async () => { if (!window.dcInstall) return; window.dcInstall.prompt(); await window.dcInstall.userChoice; window.dcInstall = null; $('#inst') && ($('#inst').hidden = true); },
   backup: () => act(() => api('POST', '/system/backup'), 'Sicherung erstellt'),
   madd: () => matForm(), medit: (d) => matForm(S.d.materials.find((m) => m.id === +d.id)), massign: (d) => assignForm(S.d.materials.find((m) => m.id === +d.id)), mweigh: (d) => weighForm(S.d.materials.find((m) => m.id === +d.id)),
   mweighpick: () => pickDialog('Was liegt auf der Waage?', 'Wähle die Spule oder Flasche. Die Waage kennt nur das Gewicht.', S.d.materials.map((m) => [m.material + ' ' + m.color_name, 'Rest laut Liste: ' + Math.round(m.left) + unit(m) + ', ' + where(m)[1]]), (n) => weighForm(S.d.materials[n]), '<button class="b" data-a="madd2">Material hinzufügen</button>'),
@@ -394,8 +434,11 @@ function careForm() { if (!S.d.printers.length) return toast('Lege zuerst einen 
 /* ───────── Start ───────── */
 async function start() {
   $('#login').hidden = true; $('#shell').hidden = false;
+  try { S.me = await api('GET', '/me'); } catch (e) { return; }
+  $('#who').textContent = S.me.name + ' · ' + ROLE[S.me.role];
   await refresh(true);
   clearInterval(start.t); start.t = setInterval(() => refresh(false), 3000);
 }
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.dcInstall = e; const b = $('#inst'); if (b) b.hidden = false; });
 setInterval(() => { $('#clock').textContent = new Date().toLocaleString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }); }, 1000);
 (async () => { try { const s = await api('GET', '/session'); s.logged_in ? start() : showLogin(); $('#logout').hidden = !s.auth_required; } catch (e) { document.body.innerHTML = '<p style="padding:24px">Der Server antwortet nicht.</p>'; } })();

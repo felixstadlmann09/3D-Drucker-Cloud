@@ -4,7 +4,7 @@ Sicherheit: Ein Drucker startet den nächsten Auftrag nur von selbst, wenn bei i
 import asyncio
 import time
 
-from . import db, service
+from . import db, notify, service
 
 
 def files_of(batch_id: int) -> list[dict]:
@@ -74,6 +74,7 @@ def after_print(batch_id: int, ok: bool):
     if b["done"] >= b["qty"]:
         db.run("UPDATE batches SET status='done', note='' WHERE id=?", (batch_id,))
         db.log_event(f"Serie „{b['name']}“ ist fertig ({b['done']} Stück)")
+        notify.emit("done", f"Serie „{b['name']}“ ist fertig", f"{b['done']} Stück gedruckt, {b['failed']} Fehlschläge.")
     elif b["status"] == "running":
         if not ok and not b["requeue"]:
             db.run("UPDATE batches SET qty=MAX(done,qty-1) WHERE id=?", (batch_id,))  # Fehlschlag zählt nicht mehr zur Soll-Menge
@@ -87,6 +88,7 @@ def pause_with_note(batch_id: int, note: str):
     db.run("UPDATE batches SET status='paused', note=? WHERE id=?", (note, batch_id))
     b = get(batch_id)
     db.log_event(f"Serie „{b['name']}“ pausiert: {note}")
+    notify.emit("error", f"Serie „{b['name']}“ pausiert", note)
 
 
 _LOCKS: dict[int, asyncio.Lock] = {}
