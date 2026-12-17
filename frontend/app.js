@@ -2,7 +2,7 @@
 /* Drucker-Cloud Oberfläche. Kein Build-Schritt, keine externen Dateien. Alle Texte deutsch. */
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { view: 'home', pid: null, d: {}, q: '', filter: 'all', cf: 'all', info: null };
+const S = { view: 'home', pid: null, d: {}, q: '', filter: 'all', cf: 'all', info: null, look: 'cam', ang: 0.62, scrub: null, camFail: {} };
 const BUSY = ['printing', 'heating', 'paused'];
 const STATUS = { printing: ['Druckt', '#1E8E4E'], heating: ['Heizt auf', '#C25E00'], paused: ['Pausiert', '#D08700'], done: ['Fertig', '#0B5FD6'], cancelled: ['Abgebrochen', '#C93C37'], idle: ['Bereit', '#7A848E'], offline: ['Nicht erreichbar', '#C93C37'], error: ['Fehler', '#C93C37'], unknown: ['Ohne Live-Daten', '#7A848E'] };
 const LINKS = [['Moonraker', 'Klipper (Moonraker)'], ['OctoPrint', 'OctoPrint'], ['PrusaLink', 'PrusaLink'], ['Datei', 'Nur Dateiweg (ohne Live-Daten)'], ['Anycubic', 'Anycubic (Dateiweg)'], ['Creality', 'Creality (Dateiweg)'], ['Elegoo', 'Elegoo (Dateiweg)'], ['Simulator', 'Simulator (zum Ausprobieren)']];
@@ -81,11 +81,14 @@ function draw() {
     const nl = $('#live', t); if (nl.innerHTML !== $('#live').innerHTML) $('#live').innerHTML = nl.innerHTML; bind($('#live')); return;
   }
   if (html === lastHtml && key === lastKey) return;
-  const y = scrollY; m.innerHTML = html; lastHtml = html; lastKey = key; bind(m); if (key === lastKey) scrollTo(0, y);
+  const y = scrollY; m.innerHTML = html; lastHtml = html; lastKey = key; bind(m); scrollTo(0, y);
+  if (S.view === 'printer') mountCam();
+  paintAll(performance.now());  // sofort malen, damit die Flächen nicht kurz leer sind
 }
 function bind(root) {
   root.querySelectorAll('[data-a]').forEach((el) => { el.onclick = (e) => { const f = A[el.dataset.a]; if (f) { e.preventDefault(); f(el.dataset, el); } }; });
   root.querySelectorAll('[data-chg]').forEach((el) => { el.onchange = () => A[el.dataset.chg](el.dataset, el); });
+  root.querySelectorAll('[data-inp]').forEach((el) => { el.oninput = () => A[el.dataset.inp](el.dataset, el); });
 }
 const head = (title, btns = '') => `<div class="head"><h1>${esc(title)}</h1><div class="row">${btns}</div></div>`;
 const seg = (list, cur, a, extra = '') => `<div class="seg" role="group">${list.map(([v, l]) => `<button class="s ${String(cur) === String(v) ? 'on' : ''}" aria-pressed="${String(cur) === String(v)}" data-a="${a}" data-v="${esc(v)}" ${extra}>${esc(l)}</button>`).join('')}</div>`;
@@ -111,6 +114,7 @@ function pgHome() {
   const { printers, overview: o, queue = [] } = S.d;
   const cards = printers.map((p) => { const l = p.live, st = STATUS[l.state] || STATUS.offline, busy = BUSY.includes(l.state), pc = Math.floor((l.progress || 0) * 100);
     return `<section class="card" aria-label="${esc(p.name)}"><div class="ch" style="align-items:center"><span style="color:var(--ink);font-weight:600">${esc(p.name)}</span><span class="row"><span class="pill">${dot(st[1])}${st[0]}</span><button class="b q" data-a="printer" data-id="${p.id}">Steuern</button></span></div>
+    <div style="position:relative"><canvas class="pv" data-kind="card" data-pid="${p.id}" role="img" aria-label="${S.look === 'cam' ? 'Simuliertes Kamerabild' : '3D-Vorschau'}: ${esc(l.file || 'leerer Drucker')}" style="display:block;width:100%;height:320px;background:#0C0F11"></canvas><div style="position:absolute;right:10px;top:10px">${lookSeg()}</div>${S.look === 'cam' ? '<span class="simtag">Simuliertes Kamerabild</span>' : ''}</div>
     <div class="bar"><i style="width:${busy || l.state === 'done' ? pc : 0}%"></i></div>
     <div class="pad col"><div class="row" style="justify-content:space-between;align-items:flex-end"><div style="min-width:0"><div style="font-weight:500;overflow-wrap:anywhere">${esc(l.file || 'Kein Auftrag geladen')}</div><div class="mute">${esc(sub(p))}</div></div><div style="font-size:24px;font-weight:600">${busy ? pc + ' %' : '–'}</div></div>
     <dl class="facts" style="margin:0">${p.kind === 'fdm' ? `<div><dt>Düse</dt><dd>${Math.round(l.nozzle || 0)} °C</dd></div>` : ''}<div><dt>${p.kind === 'fdm' ? 'Druckbett' : 'Resin'}</dt><dd>${Math.round(l.bed || 0)} °C</dd></div><div><dt>Schicht</dt><dd>${l.layers ? l.layer + ' / ' + l.layers : '–'}</dd></div><div><dt>Fertig um</dt><dd>${busy && l.remaining != null ? tm(Date.now() / 1000 + l.remaining) : '–'}</dd></div></dl>
@@ -142,14 +146,14 @@ function pgPrinter() {
   ${fdm ? tc('nozzle', 'Düse', l.nozzle, l.nozzle_target, 300) : ''}${tc('bed', fdm ? 'Druckbett' : 'Resin', l.bed, l.bed_target, fdm ? 120 : 40)}
   ${fdm ? `<div><div class="row" style="justify-content:space-between"><label for="spd">Druckgeschwindigkeit</label><b>${l.speed} %</b></div><input id="spd" type="range" min="50" max="150" step="5" value="${l.speed}" data-chg="speed" data-id="${p.id}"></div><div><div class="row" style="justify-content:space-between"><label for="fan">Bauteillüfter</label><b>${l.fan} %</b></div><input id="fan" type="range" min="0" max="100" step="5" value="${l.fan}" data-chg="fan" data-id="${p.id}"></div>` : ''}</section></div>
   <section class="card"><h2>Temperaturverlauf<span>${fdm ? `<span style="color:#D9480F">■</span> Düse ${Math.round(l.nozzle || 0)} °C &nbsp;` : ''}<span style="color:#2E7DD7">■</span> ${fdm ? 'Druckbett' : 'Resin'} ${Math.round(l.bed || 0)} °C</span></h2><div class="pad">${chart(p)}</div></section></div>`;
-  const cam = `<section class="card" style="overflow:hidden"><div id="camwrap">${p.link === 'Datei' || p.kind === 'resin' && !p.cam ? '<div class="noimg">Keine Kamera eingetragen.</div>' : `<img class="view" alt="Kamerabild von ${esc(p.name)}" src="/v1/printers/${p.id}/camera" style="height:480px;object-fit:contain" onerror="this.outerHTML='<div class=&quot;noimg&quot;>Kein Kamerabild. Trage bei „Bearbeiten“ eine Kamera-Adresse ein.</div>'">`}</div></section>`;
+  const cam = `<section class="card" style="overflow:hidden"><div id="camwrap"></div></section>`;
   return head(p.name, `<button class="b p" data-a="newjob" data-id="${p.id}">Neuer Druck</button>`) + `<div style="display:flex;flex-direction:column;gap:20px">${cam}${live}</div>`;
 }
 function pgFiles() {
   const fs = S.d.files.filter((f) => (S.filter === 'all' || String(f.printer_id) === S.filter || !f.printer_id) && f.name.toLowerCase().includes(S.q.toLowerCase()));
   return head('Dateien', `<label class="b" style="flex-direction:row;align-items:center;position:relative;cursor:pointer">Datei hochladen<input type="file" multiple accept=".gcode,.gco,.g,.bgcode,.ctb,.goo,.pwmx,.pwma,.pwms,.pws,.photon,.cbddlp,.sl1,.cws,.phz" data-chg="upload" style="position:absolute;inset:0;opacity:0;cursor:pointer;width:100%"></label>`) +
     `<div class="row"><input type="search" class="f" aria-label="Dateien durchsuchen" placeholder="Dateien durchsuchen" value="${esc(S.q)}" data-chg="search" style="flex:1 1 240px;min-height:48px;width:auto">${seg([['all', 'Alle'], ...S.d.printers.map((p) => [String(p.id), p.short])], S.filter, 'filter')}</div>
-    <section class="card"><div class="sc"><table class="t" style="min-width:820px"><thead><tr><th style="width:34%">Datei</th><th>Vorbereitet für</th><th>Material</th><th>Druckzeit</th><th style="width:230px">Aktion</th></tr></thead><tbody>${fs.map((f) => `<tr><th style="overflow-wrap:anywhere">${esc(f.name)}<div class="mute" style="font-weight:400">${f.layers ? f.layers + ' Schichten' : ''}${f.grams ? ', ' + Math.round(f.grams) + unit(f) : ''}${!f.secs && f.kind === 'resin' ? 'Zeit und Menge nicht aus Resin-Datei lesbar' : ''}</div></th><td>${f.printer ? esc(f.printer) : '<span class="mute">Nicht erkannt</span>'}</td><td><span class="row" style="gap:8px;flex-wrap:nowrap"><i class="dot" style="width:12px;height:12px;background:${esc(f.color)}"></i>${esc(f.material || (f.kind === 'resin' ? 'Resin' : 'unbekannt'))}</span></td><td>${dur(f.secs)}</td><td><div class="row" style="gap:6px"><button class="b" data-a="print" data-id="${f.id}" aria-label="${esc(f.name)} drucken">Drucken</button><a class="b" style="display:inline-flex;align-items:center;text-decoration:none" href="/v1/files/${f.id}/download" aria-label="${esc(f.name)} herunterladen">Laden</a><button class="b q d" data-a="fdel" data-id="${f.id}" aria-label="${esc(f.name)} löschen">Löschen</button></div></td></tr>`).join('')}</tbody></table></div>${fs.length ? '' : '<p class="mute" style="margin:0;padding:18px 16px">Keine Datei gefunden.</p>'}</section>`;
+    <section class="card"><div class="sc"><table class="t" style="min-width:820px"><thead><tr><th style="width:34%">Datei</th><th>Vorbereitet für</th><th>Material</th><th>Druckzeit</th><th style="width:300px">Aktion</th></tr></thead><tbody>${fs.map((f, i) => `<tr><th><div class="row" style="flex-wrap:nowrap;gap:14px">${i < 12 && f.kind === 'fdm' ? `<canvas class="pv" data-kind="file" data-fid="${f.id}" aria-hidden="true" style="flex:none;width:72px;height:56px;border-radius:2px;background:#0C0F11"></canvas>` : '<span style="flex:none;width:72px"></span>'}<div style="min-width:0;overflow-wrap:anywhere">${esc(f.name)}<div class="mute" style="font-weight:400">${f.layers ? f.layers + ' Schichten' : ''}${f.grams ? ', ' + Math.round(f.grams) + unit(f) : ''}${!f.secs && f.kind === 'resin' ? 'Zeit und Menge nicht aus Resin-Datei lesbar' : ''}</div></div></div></th><td>${f.printer ? esc(f.printer) : '<span class="mute">Nicht erkannt</span>'}</td><td><span class="row" style="gap:8px;flex-wrap:nowrap"><i class="dot" style="width:12px;height:12px;background:${esc(f.color)}"></i>${esc(f.material || (f.kind === 'resin' ? 'Resin' : 'unbekannt'))}</span></td><td>${dur(f.secs)}</td><td><div class="row" style="gap:6px"><button class="b" data-a="print" data-id="${f.id}" aria-label="${esc(f.name)} drucken">Drucken</button><a class="b" style="display:inline-flex;align-items:center;text-decoration:none" href="/v1/files/${f.id}/download" aria-label="${esc(f.name)} herunterladen">Laden</a><button class="b q d" data-a="fdel" data-id="${f.id}" aria-label="${esc(f.name)} löschen">Löschen</button></div></td></tr>`).join('')}</tbody></table></div>${fs.length ? '' : '<p class="mute" style="margin:0;padding:18px 16px">Keine Datei gefunden.</p>'}</section>`;
 }
 function copy(v) { try { navigator.clipboard.writeText(v).then(() => toast('Kopiert')); } catch (e) { toast('Bitte von Hand kopieren.', true); } }
 function pgSlicer() {
@@ -201,6 +205,57 @@ function pgSystem() {
     <div class="sc"><table class="t" style="min-width:380px"><tbody>${y.backups.map((b) => `<tr><th>${esc(b.name)}</th><td>${mb(b.size)}</td><td>${tm(b.at)}</td></tr>`).join('') || '<tr><td class="mute">Noch keine Sicherung.</td></tr>'}</tbody></table></div></div></section></div>
     <section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
 }
+
+/* ───────── 3D-Vorschau und Kamera ───────── */
+const PREV = {};  // Dateinummer -> Vorschau, false = keine, 'loading' = wird geladen
+function getPrev(id) {
+  if (!id) return null;
+  const v = PREV[id];
+  if (v === undefined) { PREV[id] = 'loading'; api('GET', `/files/${id}/preview`).then((m) => { PREV[id] = m; }).catch(() => { PREV[id] = false; }); return null; }
+  return v === 'loading' || v === false ? null : v;
+}
+const hasCam = (p) => !!p.cam || ['Moonraker', 'OctoPrint'].includes(p.link);
+const lookSeg = () => seg([['cam', 'Kamera'], ['3d', '3D-Vorschau']], S.look, 'look');
+function camFail(id) { S.camFail[id] = true; if (S.view === 'printer' && S.pid === id) mountCam(); }
+function mountCam() {
+  const p = pr(S.pid), box = $('#camwrap'); if (!p || !box) return;
+  const sim = S.look === 'cam' && (!hasCam(p) || S.camFail[p.id]), real = S.look === 'cam' && !sim;
+  const view = real ? `<img class="view" alt="Live-Kamera von ${esc(p.name)}" src="/v1/printers/${p.id}/camera" style="height:480px;object-fit:contain" onerror="camFail(${p.id})">`
+    : `<canvas class="pv" data-kind="big" data-pid="${p.id}" role="img" aria-label="${S.look === 'cam' ? 'Simuliertes Kamerabild' : '3D-Vorschau'} von ${esc(p.name)}" style="display:block;width:100%;height:480px;background:#0C0F11;touch-action:pan-y;cursor:grab"></canvas>`;
+  const bar = S.look === 'cam' ? `<span class="mute" style="flex:1 1 200px">${real ? 'Live-Kamera des Druckers.' : 'Simuliertes Kamerabild. Hier erscheint die echte Kamera, sobald eine Kamera-Adresse eingetragen ist und der Drucker sie liefert.'}</span>`
+    : `<label for="scrub" id="scrublbl" style="min-width:170px">Schicht</label><input id="scrub" type="range" min="0" max="1000" value="0" data-inp="scrub" style="flex:1 1 160px;width:auto"><button class="b q" data-a="live">Live</button><button class="b q" aria-label="Modell nach links drehen" data-a="rot" data-v="0.35" style="padding:0 12px">↺</button><button class="b q" aria-label="Modell nach rechts drehen" data-a="rot" data-v="-0.35" style="padding:0 12px">↻</button>`;
+  box.style.position = 'relative';
+  box.innerHTML = `${view}<div style="position:absolute;right:10px;top:10px">${lookSeg()}</div>${sim ? '<span class="simtag">Simulation</span>' : ''}<div style="padding:8px 12px 8px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px">${bar}</div>`;
+  bind(box);
+  const cv = $('canvas.pv', box);
+  if (cv) { let x = null; cv.onpointerdown = (e) => { x = e.clientX; try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ohne Capture weiter */ } }; cv.onpointermove = (e) => { if (x !== null) { S.ang -= (e.clientX - x) * 0.01; x = e.clientX; } }; cv.onpointerup = cv.onpointercancel = () => { x = null; }; }
+}
+function paintOne(el, t) {
+  const k = el.dataset.kind; let o;
+  if (k === 'file') {
+    const f = (S.d.files || []).find((x) => x.id === +el.dataset.fid); if (!f) return;
+    const mo = f.kind === 'fdm' ? getPrev(f.id) : null;
+    o = { model: mo, frac: 1, color: f.color, ang: 0.62, look: '3d', fid: f.id, msg: '' };
+  } else {
+    const p = pr(el.dataset.pid); if (!p) return;
+    const l = p.live, mo = getPrev(p.file_id), shown = ['printing', 'heating', 'paused', 'done', 'cancelled'].includes(l.state), file = (S.d.files || []).find((x) => x.id === p.file_id);
+    let frac = shown ? (l.progress || 0) : 0;
+    const big = k === 'big';
+    if (big && S.look === '3d' && S.scrub !== null) frac = S.scrub / 1000;
+    o = { model: mo, frac, color: file ? file.color : '#9A8CF0', ang: big ? S.ang : 0.62, look: S.look, printing: l.state === 'printing', resin: p.kind === 'resin', fid: p.file_id || 0,
+      msg: S.look !== '3d' ? '' : !p.file_id ? 'Kein Auftrag geladen' : p.kind === 'resin' || PREV[p.file_id] === false ? 'Keine Vorschau für diese Datei' : !mo ? 'Lade Vorschau …' : '' };
+    if (big && S.look === '3d') {  // Regler und Beschriftung folgen dem Druck, solange niemand zieht
+      const sl = $('#scrub'), lb = $('#scrublbl'), N = l.layers || (mo ? mo.count : 0);
+      if (sl && S.scrub === null && document.activeElement !== sl) sl.value = Math.round(frac * 1000);
+      if (lb) lb.textContent = N ? `Schicht ${Math.round(frac * N)} von ${N}` : 'Keine Schichten';
+    }
+  }
+  drawCanvas(el, o, t);
+}
+let pvErr = false;
+function paintAll(t) { document.querySelectorAll('canvas.pv').forEach((el) => { try { paintOne(el, t); } catch (e) { if (!pvErr) { pvErr = true; console.error('Vorschau:', e); } } }); }
+function pvLoop(t) { requestAnimationFrame(pvLoop); if (t - (pvLoop.t || 0) < 70 || document.hidden) return; pvLoop.t = t; paintAll(t); }
+requestAnimationFrame(pvLoop);
 
 /* ───────── Dialoge ───────── */
 function modal(html, onkey) {
@@ -277,7 +332,7 @@ async function printDialog(f, preferred) {
 const A = {
   close: closeModal,
   go: (d) => { S.view = d.v; S.pid = null; refresh(true); scrollTo(0, 0); },
-  printer: (d) => { S.view = 'printer'; S.pid = +d.id; S.d.temps = []; refresh(true); scrollTo(0, 0); },
+  printer: (d) => { S.view = 'printer'; S.pid = +d.id; S.scrub = null; S.d.temps = []; refresh(true); scrollTo(0, 0); },
   padd: () => printerForm(), pedit: (d) => printerForm(pr(d.id)),
   pause: (d) => act(() => api('POST', `/printers/${d.id}/pause`)),
   resume: (d) => act(() => api('POST', `/printers/${d.id}/resume`)),
@@ -296,6 +351,10 @@ const A = {
   fdel: (d) => confirmBox('Datei löschen?', S.d.files.find((f) => f.id === +d.id).name + ' wird auch aus der Warteschlange entfernt.', 'Löschen', () => act(() => api('DELETE', '/files/' + d.id))),
   qmove: (d) => act(() => api('POST', `/queue/${d.id}/move`, { dir: +d.v })), qdel: (d) => act(() => api('DELETE', '/queue/' + d.id)),
   copy: (d) => copy(d.v),
+  look: (d) => { S.look = d.v; S.scrub = null; if (S.view === 'printer') mountCam(); else refresh(true); },
+  live: () => { S.scrub = null; },
+  scrub: (d, el) => { S.scrub = +el.value; },
+  rot: (d) => { S.ang += +d.v; },
   backup: () => act(() => api('POST', '/system/backup'), 'Sicherung erstellt'),
   madd: () => matForm(), medit: (d) => matForm(S.d.materials.find((m) => m.id === +d.id)), massign: (d) => assignForm(S.d.materials.find((m) => m.id === +d.id)), mweigh: (d) => weighForm(S.d.materials.find((m) => m.id === +d.id)),
   mweighpick: () => pickDialog('Was liegt auf der Waage?', 'Wähle die Spule oder Flasche. Die Waage kennt nur das Gewicht.', S.d.materials.map((m) => [m.material + ' ' + m.color_name, 'Rest laut Liste: ' + Math.round(m.left) + unit(m) + ', ' + where(m)[1]]), (n) => weighForm(S.d.materials[n]), '<button class="b" data-a="madd2">Material hinzufügen</button>'),

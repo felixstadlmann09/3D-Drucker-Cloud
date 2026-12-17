@@ -16,7 +16,8 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 
 ## ✨ Was die Drucker-Cloud kann
 
-- **Übersicht und Steuerung:** Status, Fortschritt, Temperaturen, Pause, Fortsetzen, Abbrechen, Geschwindigkeit, Lüfter, Kamerabild.
+- **Übersicht und Steuerung:** Status, Fortschritt, Temperaturen, Pause, Fortsetzen, Abbrechen, Geschwindigkeit, Lüfter.
+- **3D-Ansicht und Kamera:** Jede Druckerkarte zeigt wahlweise das Objekt in 3D (es wächst Schicht für Schicht, die Düse läuft mit) oder die Kameraansicht mit Druckkopf im Bauraum. Auf der Druckerseite gibt es einen Schichtregler, Drehen per Maus und die echte Live-Kamera, sobald der Drucker eine liefert.
 - **Dateien:** G-Code und Resin-Dateien hochladen, Zeit, Gewicht und Material werden aus dem G-Code gelesen. Eine Datei gehört zu dem Drucker, für den sie geslict wurde.
 - **Warteschlange:** Aufträge pro Drucker, Reihenfolge ändern, voraussichtliche Startzeit. Ein Druck startet nie von selbst auf einem vollen Druckbett.
 - **Material:** Filament und Resin mit Hersteller, Farbe, Restmenge und Lagerort (Drucker, Trockner, Lager). Prüfung, ob das Material für einen Druck reicht.
@@ -27,9 +28,19 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 - **Datenbank mit automatischer Sicherung:** SQLite im Hintergrund, täglich eine Kopie, die letzten 7 bleiben erhalten (Seite „System“).
 - **Resin-Drucker** sind vollwertig dabei, mit eigenen Wartungsaufgaben und Dateien (.ctb, .goo, .pwmx …).
 
-| Druckerseite | Material |
+| Kameraansicht (simuliert) | 3D-Vorschau |
 |---|---|
-| ![Druckerseite](docs/screenshots/druckerseite.png) | ![Material](docs/screenshots/material.png) |
+| ![Kameraansicht](docs/screenshots/uebersicht.png) | ![3D-Vorschau](docs/screenshots/uebersicht-3d.png) |
+
+| Druckerseite mit Schichtregler | Dateien mit Vorschaubild |
+|---|---|
+| ![Druckerseite](docs/screenshots/druckerseite.png) | ![Dateien](docs/screenshots/dateien.png) |
+
+| Material | System |
+|---|---|
+| ![Material](docs/screenshots/material.png) | ![System](docs/screenshots/system.png) |
+
+> Die Bilder zeigen den Simulator. Die Kameraansicht ist eine **Simulation**, solange keine echte Kamera verbunden ist, und ist als solche beschriftet.
 
 ## 🔌 Unterstützte Drucker-Systeme
 
@@ -89,7 +100,7 @@ Es gibt einen **Discord-Server** zur Drucker-Cloud für Fragen, Hilfe, Ideen und
 
 ## 🗺️ Was noch kommt
 
-Cloud-Slicer (OrcaSlicer im Container), 3D-Vorschau der Modelle, Firmware für die ESP32-Waage, Tests an echten Druckern, optional PostgreSQL für größere Installationen. Den Stand findest du unter [Issues](https://github.com/felixstadlmann09/3D-Drucker-Cloud/issues).
+Cloud-Slicer (OrcaSlicer im Container), Vorschau für Resin-Dateien, Firmware für die ESP32-Waage, Tests an echten Druckern, optional PostgreSQL für größere Installationen. Den Stand findest du unter [Issues](https://github.com/felixstadlmann09/3D-Drucker-Cloud/issues).
 
 ## 🤝 Mitmachen
 

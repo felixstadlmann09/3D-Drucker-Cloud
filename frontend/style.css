@@ -67,3 +67,5 @@ input[type=range]{width:100%;height:40px;margin:0;accent-color:var(--blue)}
 code{background:#F2F4F7;border:1px solid var(--line);border-radius:2px;padding:1px 6px;overflow-wrap:anywhere}
 @media (pointer:coarse){.b,.n,.s,.f{min-height:44px}}
 @media (max-width:700px){aside{border-right:0;border-bottom:1px solid var(--line)}}
+.simtag{position:absolute;left:10px;bottom:10px;padding:2px 8px;border-radius:2px;background:rgba(0,0,0,.55);color:#E6EAEE;font-size:12px;pointer-events:none}
+.view{object-fit:contain}

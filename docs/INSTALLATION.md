@@ -159,4 +159,4 @@ Die Cloud gehört nur ins Heimnetz. Von unterwegs nur über ein VPN (WireGuard o
 
 ## 12. Was noch nicht fertig ist
 
-Cloud-Slicer (OrcaSlicer im Container), 3D-Vorschau und die ESP32-Firmware für die Waage fehlen noch. Moonraker ist gegen einen nachgebauten Server getestet, aber noch nicht an einem echten Drucker. OctoPrint und PrusaLink sind ungetestet. Details: `docs/PRUEFBERICHT.md`.
+Cloud-Slicer (OrcaSlicer im Container) und die ESP32-Firmware für die Waage fehlen noch. Die 3D-Vorschau gibt es nur für G-Code, nicht für Resin-Dateien. Moonraker ist gegen einen nachgebauten Server getestet, aber noch nicht an einem echten Drucker. OctoPrint und PrusaLink sind ungetestet. Details: `docs/PRUEFBERICHT.md`.

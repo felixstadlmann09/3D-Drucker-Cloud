@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import auth, backup, config, db, gcodemeta, guard, service
+from . import auth, backup, config, db, gcodemeta, guard, preview, service
 from .adapters import AdapterError
 
 public = APIRouter(prefix="/v1")
@@ -63,9 +63,10 @@ class PrinterIn(BaseModel):
 def printer_out(p: dict) -> dict:
     st = service.view(p["id"])
     r = service.RUN.get(p["id"]) or {}
+    fid = r.get("file_id") or ((db.one("SELECT id FROM files WHERE name=? ORDER BY id DESC", (st.get("file"),)) or {}).get("id") if st.get("file") else None)
     nxt = db.one("SELECT q.id, f.name FROM queue q JOIN files f ON f.id=q.file_id WHERE q.printer_id=? ORDER BY q.pos,q.id LIMIT 1", (p["id"],))
     return {**{k: p[k] for k in ("id", "name", "short", "kind", "link", "addr", "cam", "hours", "bed_x", "bed_y", "bed_z")},
-            "has_key": bool(p["api_key"]), "live": st, "started": r.get("started"), "next": nxt,
+            "has_key": bool(p["api_key"]), "live": st, "file_id": fid, "started": r.get("started"), "next": nxt,
             "materials": [{"id": m["id"], "material": m["material"], "color_name": m["color_name"]}
                           for m in db.q("SELECT * FROM materials WHERE at_type='printer' AND at_id=?", (p["id"],))]}
 
@@ -286,6 +287,7 @@ def file_del(fid: int):
         c.execute("DELETE FROM queue WHERE file_id=?", (fid,))
         c.execute("DELETE FROM files WHERE id=?", (fid,))
     (config.FILES_DIR / f["stored"]).unlink(missing_ok=True)
+    (config.FILES_DIR / (f["stored"] + ".preview.json")).unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -293,6 +295,17 @@ def file_del(fid: int):
 def file_download(fid: int):
     f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
     return FileResponse(config.FILES_DIR / f["stored"], filename=f["name"])
+
+
+@router.get("/files/{fid}/preview")
+def file_preview(fid: int):
+    f = not_found(db.one("SELECT * FROM files WHERE id=?", (fid,)), "Datei")
+    if f["kind"] != "fdm":
+        raise HTTPException(404, "Für Resin-Dateien gibt es keine Vorschau.")
+    res = preview.cached(str(config.FILES_DIR / f["stored"]))
+    if not res:
+        raise HTTPException(404, "In dieser Datei sind keine Druckwege lesbar.")
+    return res
 
 
 @router.get("/files/{fid}/check")
@@ -606,7 +619,7 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.1.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+    return {"version": "0.2.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None}
 
