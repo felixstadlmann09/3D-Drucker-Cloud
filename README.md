@@ -51,9 +51,10 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 
 | System | Anbindung | Stand |
 |---|---|---|
-| Klipper (Creality K1 Max, Voron, Elegoo-Klipper …) | Moonraker | gebaut, gegen nachgebauten Moonraker getestet |
+| Klipper (Creality K1 Max, Voron, Elegoo Neptune 4 …) | Moonraker | gebaut, gegen nachgebauten Moonraker getestet |
 | OctoPrint | REST-API | nach Dokumentation gebaut, ungetestet |
 | PrusaLink | PrusaLink-API | nach Dokumentation gebaut, ungetestet |
+| Elegoo Centauri Carbon und andere SDCP-Drucker | SDCP (WebSocket, Port 3030) | nach der öffentlichen Spezifikation gebaut, gegen nachgebauten Drucker getestet, **nicht an echtem Elegoo geprüft**. Kein Setzen von Temperatur, Lüfter, Tempo (kennt SDCP nicht). |
 | Resin-Drucker, Anycubic, Creality, Elegoo (ohne Schnittstelle) | Dateiweg | fertig |
 | Anycubic Kobra S1 | nur mit Moonraker-Brücke (kobra-connect, Rinkhals) | muss am echten Drucker geprüft werden |
 | Simulator | zum Ausprobieren ohne Drucker | fertig |

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.7.0 (17.12.2026)
+- **Elegoo-Unterstützung:** neue Verbindungsart „Elegoo (Netzwerk, SDCP)“ für Drucker mit dem Elegoo-Protokoll SDCP (z. B. Centauri Carbon): Status, Start mit Datei-Upload, Pause, Fortsetzen, Abbrechen. Gebaut nach der öffentlichen SDCP-Spezifikation V3.0.0 und gegen einen nachgebauten Drucker getestet, noch nicht an einem echten Elegoo. Temperatur, Lüfter und Tempo setzen gibt es in SDCP nicht.
+- Elegoo Neptune 4 (Klipper) läuft schon über „Klipper (Moonraker)“.
+- Die Bambu-Prüfung gilt auch für SDCP.
+- Die kurz eingebaute Lego-Unterstützung (Missverständnis) ist wieder entfernt.
+
 ## 0.6.0 (17.12.2026)
 - **PostgreSQL** als Datenbank. Neue Installationen bekommen es automatisch (zufälliges Passwort, nichts einzugeben). Bestehende Installationen stellt `./migrate-to-postgres.sh` um, alle Daten bleiben erhalten.
 - Verbindung zur Datenbank **verschlüsselt** (TLS 1.2+, `verify-full`) und nur intern im Docker-Netz erreichbar, Anmeldung mit scram-sha-256.
