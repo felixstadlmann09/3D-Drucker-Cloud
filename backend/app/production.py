@@ -1,6 +1,7 @@
 """Produktion: Serien (Stückzahl einer Datei oder mehrerer Varianten) auf mehrere Drucker verteilen und abarbeiten.
 Sicherheit: Ein Drucker startet den nächsten Auftrag nur von selbst, wenn bei ihm 'Auswurf-Automatik' eingetragen ist
 (z. B. Bandroboter oder Plattenwechsler). Sonst muss jemand das Druckbett freigeben und den Start bestätigen."""
+import asyncio
 import time
 
 from . import db, service
@@ -88,7 +89,19 @@ def pause_with_note(batch_id: int, note: str):
     db.log_event(f"Serie „{b['name']}“ pausiert: {note}")
 
 
+_LOCKS: dict[int, asyncio.Lock] = {}
+
+
 async def auto_step(p: dict):
+    """Pro Drucker immer nur ein Durchlauf gleichzeitig (Poller und Aufrufe aus der Oberfläche laufen parallel)."""
+    lock = _LOCKS.setdefault(p["id"], asyncio.Lock())
+    if lock.locked():
+        return False
+    async with lock:
+        return await _auto_step(p)
+
+
+async def _auto_step(p: dict):
     """Nur für Drucker mit Auswurf-Automatik: Platte gilt nach dem Druck als frei, der nächste Auftrag der Serie startet von selbst."""
     pid = p["id"]
     if not p.get("auto_clear"):
@@ -97,7 +110,7 @@ async def auto_step(p: dict):
     if st in ("done", "cancelled"):
         service.clear_bed(pid)
         st = "idle"
-    if st != "idle":
+    if st != "idle" or pid in service.RUN:
         return False
     q = db.one("SELECT q.* FROM queue q WHERE q.printer_id=? ORDER BY q.pos,q.id LIMIT 1", (pid,))
     if not q or not q["batch_id"]:
@@ -113,6 +126,8 @@ async def auto_step(p: dict):
     try:
         await service.start_job(pid, f["id"], q["id"])
     except Exception as e:
+        if pid in service.RUN:  # parallel schon gestartet: kein Grund zu pausieren
+            return False
         pause_with_note(b["id"], f"{p['short']}: {e}")
         return False
     return True
