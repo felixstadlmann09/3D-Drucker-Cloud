@@ -57,7 +57,6 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 | Resin-Drucker, Anycubic, Creality, Elegoo (ohne Schnittstelle) | Dateiweg | fertig |
 | Anycubic Kobra S1 | nur mit Moonraker-Brücke (kobra-connect, Rinkhals) | muss am echten Drucker geprüft werden |
 | Simulator | zum Ausprobieren ohne Drucker | fertig |
-| Selbstbau aus Lego Technic und andere Eigenbauten | einfache Schnittstelle + Brücke für Raspberry Pi ([Anleitung](docs/LEGO.md)) | Cloud und Brücke getestet (Simulation), echte Lego-Motoren nicht |
 | Repetier-Server, Duet/RepRapFirmware | als Plugin ([Anleitung](docs/ADAPTER.md)) | noch nicht gebaut, Issues vorhanden |
 | **Bambu Lab** | **bewusst gesperrt** | wird nie angebunden |
 
