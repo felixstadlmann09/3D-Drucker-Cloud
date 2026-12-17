@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.8.0 (17.12.2026)
+- **Anycubic, alle Modelle:** Anleitung und Auswahl für alle Familien (Kobra mit Rinkhals über Moonraker, Marlin-Modelle über OctoPrint, Photon über den Dateiweg). Noch an keinem Anycubic getestet.
+- **Duet / RepRapFirmware:** neuer Adapter (Status, Start mit Upload, Pause, Fortsetzen, Abbrechen, Temperatur, Tempo, Lüfter), gegen nachgebauten Duet getestet.
+- Bambu Lab: Text auf „derzeit gesperrt, eventuell später, möglicherweise mit monatlicher Lizenz“ geändert. Die Sperre im Programm bleibt.
+- Ideenliste für weitere Drucker in der README.
+
 ## 0.7.0 (17.12.2026)
 - **Elegoo-Unterstützung:** neue Verbindungsart „Elegoo (Netzwerk, SDCP)“ für Drucker mit dem Elegoo-Protokoll SDCP (z. B. Centauri Carbon): Status, Start mit Datei-Upload, Pause, Fortsetzen, Abbrechen. Gebaut nach der öffentlichen SDCP-Spezifikation V3.0.0 und gegen einen nachgebauten Drucker getestet, noch nicht an einem echten Elegoo. Temperatur, Lüfter und Tempo setzen gibt es in SDCP nicht.
 - Elegoo Neptune 4 (Klipper) läuft schon über „Klipper (Moonraker)“.

@@ -73,13 +73,15 @@ Das erste Bauen dauert einige Minuten. Das Passwort steht danach auch in `data/E
    - **Klipper (Moonraker)** für Creality K1 Max, Voron und andere Klipper-Drucker. Trage die Adresse des Druckers im Heimnetz ein (der Port 7125 wird automatisch ergänzt).
    - **Elegoo Neptune 4**: ebenfalls **Klipper (Moonraker)** wählen.
    - **Elegoo (Netzwerk, SDCP)** für Elegoo Centauri Carbon und andere Drucker mit dem Elegoo-Protokoll SDCP: Adresse des Druckers im Heimnetz eintragen (Port 3030 wird automatisch ergänzt). Gebaut nach der öffentlichen Spezifikation, noch nicht an einem echten Elegoo geprüft. Temperatur, Lüfter und Tempo lassen sich darüber nicht setzen. Die Kamera von SDCP-Druckern ist ein RTSP-Strom, den Browser nicht anzeigen; dafür bei Bedarf eine Kamera-Adresse von Hand eintragen.
+   - **Duet (RepRapFirmware)**: Adresse des Duet eintragen, Passwort nur falls am Duet gesetzt. Nicht an echter Hardware geprüft.
+   - **Anycubic (alle Modelle)**: Kobra 2 Pro, 3, 3 Max, 3 V2, S1 und S1 Max: Community-Firmware Rinkhals installieren (bringt Moonraker mit), dann **Klipper (Moonraker)**. Marlin-Modelle (Vyper, Mega, i3 Mega, Kobra 1/Neo): OctoPrint auf einem Raspberry Pi anschließen, dann **OctoPrint**. Photon (Resin) und alle anderen: **Anycubic (alle Modelle, Dateiweg)**. Noch an keinem Anycubic getestet.
    - **OctoPrint**: Adresse und API-Schlüssel von OctoPrint eintragen.
    - **PrusaLink**: Adresse und API-Schlüssel eintragen.
    - **Dateiweg** für Resin-Drucker und Drucker ohne Schnittstelle: Dateien hochladen und am Drucker starten.
    - **Simulator** zum Ausprobieren ohne echten Drucker.
 4. Kamera-Adresse ist optional. Bei Moonraker wird die Kamera meist automatisch gefunden.
 
-Bambu-Lab-Drucker lassen sich bewusst nicht hinzufügen.
+Bambu-Lab-Drucker lassen sich derzeit nicht hinzufügen. Eine Anbindung kommt eventuell später, möglicherweise mit monatlicher Lizenz. Es gibt keinen Termin.
 
 ## 7. Aus dem Slicer direkt senden
 
@@ -217,7 +219,7 @@ Die Cloud gehört nur ins Heimnetz. Von unterwegs nur über ein VPN (WireGuard o
 | Drucker steht auf „Nicht erreichbar“ | Adresse prüfen, vom Server aus im Browser öffnen: `http://<Drucker>:7125/printer/info` (Moonraker). Der Server muss den Drucker im Netz erreichen |
 | Kein Kamerabild | Bei „Bearbeiten“ die Adresse des MJPEG-Stroms eintragen |
 | Passwort vergessen (Admin) | In `.env` ein neues `ADMIN_PASSWORD=` setzen und `docker compose up -d` |
-| Bambu-Drucker wird abgelehnt | Gewollt, Bambu Lab wird nicht unterstützt |
+| Bambu-Drucker wird abgelehnt | Gewollt, Bambu Lab ist derzeit gesperrt |
 
 ## 12. Was noch nicht fertig ist
 

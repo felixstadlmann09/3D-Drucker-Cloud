@@ -45,7 +45,7 @@ def view(pid: int) -> dict:
 
 async def probe(link: str, addr: str, api_key: str = "") -> str:
     """Fragt den Drucker, wer er ist, und liefert eine Sperrmeldung (Bambu) oder leeren Text."""
-    if link not in ("Moonraker", "OctoPrint", "PrusaLink", "SDCP") or not addr:
+    if link not in ("Moonraker", "OctoPrint", "PrusaLink", "SDCP", "Duet") or not addr:
         return ""
     try:
         text = await adapters.make({"id": 0, "link": link, "addr": addr, "api_key": api_key, "cam": ""}).identify()
