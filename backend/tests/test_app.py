@@ -367,6 +367,7 @@ def test_konten_und_rollen(client, api):
     assert client.get("/v1/slicer").json()["api_key"] == ""
     assert client.post("/v1/materials", json={"material": "PLA", "color_name": "x"}).status_code == 403
     assert client.get("/v1/users").status_code == 403
+    assert client.get("/v1/system").status_code == 403 and client.get("/v1/system/cert").status_code == 403  # System und Sicherungen nur für Admin
     assert client.post("/v1/scale/reading", json={"grams": 5}).status_code in (403, 422)  # nie 200 für Ansehen-Konto
 
     # Bediener: darf drucken und Material verwalten, aber keine Drucker/Konten/Benachrichtigungen

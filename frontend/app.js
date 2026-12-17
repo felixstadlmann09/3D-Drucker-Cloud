@@ -51,7 +51,7 @@ async function load() {
   if (v === 'material') { need.materials = '/materials'; need.dryers = '/dryers'; need.scale = '/scale/last'; }
   if (v === 'care') { need.care = '/care'; need.parts = '/parts'; }
   if (v === 'slicer') need.slicer = '/slicer';
-  if (v === 'system') { need.system = '/system'; if (S.me && S.me.role === 'admin') { need.users = '/users'; need.notify = '/notify'; } }
+  if (v === 'system' && S.me && S.me.role === 'admin') { need.system = '/system'; need.users = '/users'; need.notify = '/notify'; }
   if (v === 'printer') { need.files = '/files'; need.temps = `/printers/${S.pid}/temps`; }
   const keys = Object.keys(need), res = await Promise.all(keys.map((k) => api('GET', need[k])));
   keys.forEach((k, i) => (S.d[k] = res[i]));
@@ -67,14 +67,16 @@ async function refresh(force) {
   draw();
 }
 function drawNav() {
-  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['prod', 'Produktion'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf'], ['system', 'System']];
+  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['prod', 'Produktion'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf']];
   const due = d.overview ? d.overview.due_care : 0, ql = d.overview ? d.overview.queue_len : 0;
   $('#nav').innerHTML = items.map(([v, l]) => `<button class="n ${S.view === v ? 'on' : ''}" data-a="go" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><span class="grow">${l}</span><span class="cnt">${(v === 'queue' ? ql : v === 'care' ? due : 0) || ''}</span></button>`).join('');
   $('#pnav').innerHTML = (d.printers || []).map((p) => { const st = STATUS[p.live.state] || STATUS.offline; return `<button class="n ${S.view === 'printer' && S.pid === p.id ? 'on' : ''}" data-a="printer" data-id="${p.id}">${dot(st[1])}<span class="grow">${esc(p.short)}</span><span class="cnt">${BUSY.includes(p.live.state) ? Math.floor(p.live.progress * 100) + ' %' : ''}</span></button>`; }).join('') +
     `<button class="n" data-a="padd"><span class="grow">+ Drucker hinzufügen</span></button>`;
-  bind($('#nav')); bind($('#pnav'));  // die Seitenleiste wird bei jedem Abruf neu gezeichnet, also neu verdrahten
+  const adm = S.me && S.me.role === 'admin', fv = adm ? 'system' : 'account';
+  $('#foot').innerHTML = S.me ? `<button class="n ${S.view === 'system' || S.view === 'account' ? 'on' : ''}" data-a="go" data-v="${fv}" aria-label="${adm ? 'Systemeinstellungen' : 'Mein Konto'}, angemeldet als ${esc(S.me.name)}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="grow" style="line-height:1.25">${esc(S.me.name)}<span class="mute" style="display:block;font-weight:400;font-size:13px">${ROLE[S.me.role]}${adm ? ' · System' : ''}</span></span></button>` : '';
+  bind($('#nav')); bind($('#pnav')); bind($('#foot'));  // die Seitenleiste wird bei jedem Abruf neu gezeichnet, also neu verdrahten
 }
-const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, prod: pgProd, material: pgMaterial, care: pgCare, history: pgHistory, system: pgSystem };
+const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, prod: pgProd, material: pgMaterial, care: pgCare, history: pgHistory, system: pgSystem, account: pgAccount };
 function draw() {
   const m = $('#main'); if (!S.d.printers) return;
   if (S.view === 'printer' && !pr(S.pid)) { S.view = 'home'; }
@@ -229,14 +231,17 @@ function secCard() {
     ${row(true, 'Sitzungen', 'in der Datenbank nur als Hash')}
   </tbody></table></div><p class="mute" style="margin:0;padding:10px 16px 16px">Ehrlich dazu: Die Datenbankdatei selbst ist nicht als Ganzes verschlüsselt, Namen, Verlauf und Material sind lesbar. Für den ganzen Datenträger nutze die Festplattenverschlüsselung des Servers (LUKS, BitLocker). Verbindungen zwischen Cloud und Druckern laufen im Heimnetz meist unverschlüsselt, weil Klipper, OctoPrint und PrusaLink kein HTTPS sprechen.</p></section>`;
 }
-function accountCards() {
+function meCard() {
   const me = `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">Mein Konto</span><span>${esc(S.me.name)} · ${ROLE[S.me.role]}</span></div><div class="pad row" style="gap:12px"><button class="b" data-a="me_pw">Passwort ändern</button><button class="b" data-a="app_install" id="inst" ${window.dcInstall ? "" : "hidden"}>Als App installieren</button><span class="mute" style="flex:1 1 280px">Auf dem Handy: im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann öffnet sich die Cloud wie eine App.</span></div></section>`;
-  if (S.me.role !== 'admin' || !S.d.users) return me;
+  return me;
+}
+function adminCards() {
+  if (S.me.role !== 'admin' || !S.d.users) return '';
   const us = S.d.users, ns = S.d.notify;
   const usr = `<section class="card"><div class="ch" style="align-items:center"><span style="color:var(--ink);font-weight:600">Benutzer</span><button class="b p" data-a="uadd">Benutzer hinzufügen</button></div><div class="sc"><table class="t" style="min-width:560px"><thead><tr><th>Name</th><th>Rolle</th><th style="width:200px">Aktion</th></tr></thead><tbody>${us.map((u) => `<tr><th>${esc(u.name)}${u.id === S.me.id ? '<span class="tag">Du</span>' : ''}</th><td>${esc(u.role_text)}</td><td><div class="row" style="gap:6px"><button class="b" data-a="uedit" data-id="${u.id}">Ändern</button>${u.id === S.me.id ? '' : `<button class="b q d" data-a="udel" data-id="${u.id}" aria-label="${esc(u.name)} löschen">✕</button>`}</div></td></tr>`).join('')}</tbody></table></div></section>`;
   const nf = (c) => [c.on_done && 'Fertig', c.on_error && 'Fehler', c.on_low && 'Material knapp'].filter(Boolean).join(', ') || 'nichts';
   const nty = `<section class="card"><div class="ch" style="align-items:center"><span style="color:var(--ink);font-weight:600">Benachrichtigungen</span><button class="b p" data-a="nadd">Kanal hinzufügen</button></div><div class="sc"><table class="t" style="min-width:640px"><thead><tr><th>Kanal</th><th>Meldet</th><th>Status</th><th style="width:240px">Aktion</th></tr></thead><tbody>${ns.channels.map((c) => `<tr><th>${esc(c.name)}<div class="mute" style="font-weight:400">${esc(c.kind_name)}</div></th><td>${nf(c)}</td><td><span class="row" style="gap:8px;flex-wrap:nowrap">${dot(c.enabled ? '#1E8E4E' : '#7A848E')}${c.enabled ? 'Aktiv' : 'Aus'}</span></td><td><div class="row" style="gap:6px"><button class="b" data-a="ntest" data-id="${c.id}">Test senden</button><button class="b" data-a="nedit" data-id="${c.id}">Ändern</button><button class="b q d" data-a="ndel" data-id="${c.id}" aria-label="${esc(c.name)} löschen">✕</button></div></td></tr>`).join('')}</tbody></table></div>${ns.channels.length ? '' : '<p class="mute" style="margin:0;padding:12px 16px 18px">Noch kein Kanal. Du bekommst Nachrichten bei Druckende, Fehlern und knappem Material, zum Beispiel aufs Handy (ntfy), per E-Mail oder in Discord.</p>'}</section>`;
-  return me + usr + nty;
+  return usr + nty;
 }
 function userForm(u) {
   const v = u ? { name: u.name, role: u.role, password: '' } : { name: '', role: 'viewer', password: '' };
@@ -259,13 +264,16 @@ function pwForm() {
   const v = { old: '', new: '' };
   form({ title: 'Passwort ändern', text: 'Auf allen anderen Geräten wirst du danach abgemeldet.', v, fields: [{ key: 'old', label: 'Altes Passwort', type: 'password', need: 1, wide: 1 }, { key: 'new', label: 'Neues Passwort (mindestens 10 Zeichen)', type: 'password', need: 1, wide: 1 }], save: async (x) => { await api('POST', '/me/password', { old: x.old, new: x.new }); toast('Passwort geändert'); } });
 }
+function pgAccount() {
+  return head('Mein Konto') + meCard() + `<section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
+}
 function pgSystem() {
   const y = S.d.system, c = y.counts;
   return head('System', `<button class="b p" data-a="backup">Sicherung jetzt erstellen</button>`) +
     `<div class="flex"><section class="card" style="flex:1 1 320px"><h2>Datenbank</h2><dl class="facts pad" style="margin:0;grid-template-columns:repeat(2,minmax(0,1fr))"><div><dt>Art</dt><dd>${esc(y.database)}</dd></div><div><dt>Größe</dt><dd>${mb(y.db_size)}</dd></div><div><dt>Hochgeladene Dateien</dt><dd>${mb(y.files_size)}</dd></div><div><dt>Version</dt><dd>${esc(y.version)}</dd></div><div><dt>Drucker</dt><dd>${c.printers}</dd></div><div><dt>Dateien</dt><dd>${c.files}</dd></div><div><dt>Material</dt><dd>${c.materials}</dd></div><div><dt>Abgeschlossene Drucke</dt><dd>${c.history}</dd></div></dl></section>
     <section class="card" style="flex:2 1 420px"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherungen</span><span>${y.last_backup ? 'zuletzt ' + tm(y.last_backup) : 'noch keine'}</span></div><div class="pad col" style="gap:8px"><p class="mute" style="margin:0">Die Datenbank wird jeden Tag automatisch im Hintergrund gesichert. Die letzten 7 Kopien bleiben im Ordner <code>data/backups</code> auf dem Server.</p>
     <div class="sc"><table class="t" style="min-width:380px"><tbody>${y.backups.map((b) => `<tr><th>${esc(b.name)}</th><td>${mb(b.size)}</td><td>${tm(b.at)}</td></tr>`).join('') || '<tr><td class="mute">Noch keine Sicherung.</td></tr>'}</tbody></table></div></div></section></div>
-    ${secCard()}${accountCards()}<section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
+    ${secCard()}${meCard()}${adminCards()}`;
 }
 
 /* ───────── 3D-Vorschau und Kamera ───────── */
@@ -394,7 +402,7 @@ async function printDialog(f, preferred) {
 /* ───────── Aktionen ───────── */
 const A = {
   close: closeModal,
-  go: (d) => { S.view = d.v; S.pid = null; refresh(true); scrollTo(0, 0); },
+  go: (d) => { S.view = d.v === 'system' && !(S.me && S.me.role === 'admin') ? 'account' : d.v; S.pid = null; refresh(true); scrollTo(0, 0); },
   printer: (d) => { S.view = 'printer'; S.pid = +d.id; S.scrub = null; S.d.temps = []; refresh(true); scrollTo(0, 0); },
   padd: () => printerForm(), pedit: (d) => printerForm(pr(d.id)),
   pause: (d) => act(() => api('POST', `/printers/${d.id}/pause`)),
@@ -445,7 +453,6 @@ function careForm() { if (!S.d.printers.length) return toast('Lege zuerst einen 
 async function start() {
   $('#login').hidden = true; $('#shell').hidden = false;
   try { S.me = await api('GET', '/me'); } catch (e) { return; }
-  $('#who').textContent = S.me.name + ' · ' + ROLE[S.me.role];
   await refresh(true);
   clearInterval(start.t); start.t = setInterval(() => refresh(false), 3000);
 }
