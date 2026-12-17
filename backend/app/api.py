@@ -863,7 +863,7 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.7.0", **db.info(),
+    return {"version": "0.8.0", **db.info(),
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None, "security": security_info()}
 

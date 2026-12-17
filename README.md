@@ -56,10 +56,11 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 | PrusaLink | PrusaLink-API | nach Dokumentation gebaut, ungetestet |
 | Elegoo Centauri Carbon und andere SDCP-Drucker | SDCP (WebSocket, Port 3030) | nach der öffentlichen Spezifikation gebaut, gegen nachgebauten Drucker getestet, **nicht an echtem Elegoo geprüft**. Kein Setzen von Temperatur, Lüfter, Tempo (kennt SDCP nicht). |
 | Resin-Drucker, Anycubic, Creality, Elegoo (ohne Schnittstelle) | Dateiweg | fertig |
-| Anycubic Kobra S1 | nur mit Moonraker-Brücke (kobra-connect, Rinkhals) | muss am echten Drucker geprüft werden |
+| **Anycubic, alle Modelle** | je nach Modell: Kobra 2 Pro, 3, 3 Max, 3 V2, S1, S1 Max mit der Community-Firmware [Rinkhals](https://github.com/rinkhals-community/Rinkhals) über Moonraker; Marlin-Modelle (Vyper, Mega, i3 Mega, Kobra 1/Neo) über OctoPrint auf einem Raspberry Pi; Photon (Resin) über den Dateiweg | Wege nach Projektangaben beschrieben, noch an keinem Anycubic getestet. Kobra X wird von Rinkhals nicht unterstützt. |
+| Duet / RepRapFirmware (Duet 2 und 3) | HTTP-Schnittstelle (`rr_model`, `rr_gcode`, `rr_upload`) | nach Dokumentation gebaut, gegen nachgebauten Duet getestet, nicht an echter Hardware geprüft |
 | Simulator | zum Ausprobieren ohne Drucker | fertig |
-| Repetier-Server, Duet/RepRapFirmware | als Plugin ([Anleitung](docs/ADAPTER.md)) | noch nicht gebaut, Issues vorhanden |
-| **Bambu Lab** | **bewusst gesperrt** | wird nie angebunden |
+| Repetier-Server | als Plugin ([Anleitung](docs/ADAPTER.md)) | noch nicht gebaut, Issue vorhanden |
+| **Bambu Lab** | **derzeit gesperrt** | Aktuell nicht möglich. Eine Anbindung kommt eventuell irgendwann später, möglicherweise als Erweiterung mit monatlicher Lizenz. Es gibt keinen Termin und keine Zusage. |
 
 ## 🚀 Installation
 
