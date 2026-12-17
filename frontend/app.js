@@ -226,6 +226,7 @@ function secCard() {
   return `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherheit und Verschlüsselung</span><span>${c.tls && c.passwords_ok ? 'Alles aktiv' : 'Bitte prüfen'}</span></div><div class="sc"><table class="t" style="min-width:560px"><tbody>
     ${row(c.passwords_ok, 'Passwörter', esc(c.passwords) + '. Gespeichert wird nur ein Hash, nie das Passwort.')}
     ${row(true, 'Gespeicherte Geheimnisse', esc(c.secrets) + ': Drucker-Schlüssel, Webhooks, Mail-Passwort und API-Schlüssel. Schlüssel aus: ' + esc(c.key_source) + '.')}
+    ${row(true, 'Verbindung zur Datenbank', S.d.system.db_tls ? 'PostgreSQL, verschlüsselt und geprüft (' + esc(S.d.system.db_tls) + '). Läuft nur im internen Docker-Netz, nicht nach außen erreichbar.' : 'SQLite: lokale Datei, es gibt keine Netzwerkverbindung zur Datenbank.')}
     ${row(c.tls, 'Verbindung zum Browser', esc(c.tls_text) + (c.fingerprint ? `<div class="mute" style="font-size:13px;font-weight:400;word-break:break-all">Fingerabdruck: ${esc(c.fingerprint)}</div><a href="/v1/system/cert" download>Zertifikat herunterladen</a>` : ''))}
     ${row(c.cookie_secure, 'Anmelde-Cookie', c.cookie_secure ? 'nur über HTTPS, nicht für Skripte lesbar' : 'nicht auf „nur HTTPS“ gesetzt')}
     ${row(true, 'Sitzungen', 'in der Datenbank nur als Hash')}

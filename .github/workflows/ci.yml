@@ -5,20 +5,50 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Echte PostgreSQL-Datenbank für den zweiten Testlauf
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: drucker, POSTGRES_PASSWORD: citest, POSTGRES_DB: drucker }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U drucker" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r backend/requirements-dev.txt
-      - run: python -m pytest -q
+      - name: Tests mit SQLite
+        run: python -m pytest -q
         working-directory: backend
+      - name: Tests mit PostgreSQL
+        run: python -m pytest -q
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql://drucker:citest@127.0.0.1:5432/drucker
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Image bauen und Dienst starten
+      - name: Image bauen und Dienst starten (SQLite)
         run: |
           mkdir -p data && chmod 777 data
-          docker compose up -d --build
+          ADMIN_PASSWORD=ci-passwort-123 docker compose up -d --build
           for i in $(seq 1 30); do curl -fsk https://127.0.0.1:8080/health && exit 0; sleep 2; done
           docker compose logs; exit 1
+      - name: Umzug auf PostgreSQL mit dem Skript und Prüfung
+        run: |
+          set -euo pipefail
+          B=https://127.0.0.1:8080; H='Content-Type: application/json'
+          curl -fsk -c cj -X POST $B/v1/login -H "$H" -d '{"password":"ci-passwort-123"}' >/dev/null
+          curl -fsk -b cj -X POST $B/v1/printers -H "$H" -d '{"name":"CI-Drucker","link":"Simulator","api_key":"CI-GEHEIM"}' >/dev/null
+          ./migrate-to-postgres.sh
+          for i in $(seq 1 45); do curl -fsk https://127.0.0.1:8080/health >/dev/null && break; sleep 2; done
+          curl -fsk -c cj -X POST $B/v1/login -H "$H" -d '{"password":"ci-passwort-123"}' >/dev/null   # Konto und Passwort sind mitgekommen
+          curl -fsk -b cj $B/v1/system | python3 -c "import sys,json; s=json.load(sys.stdin); print(s['database'], s['db_tls']); assert s['database'].startswith('PostgreSQL') and s['db_tls'], s"
+          curl -fsk -b cj $B/v1/printers | python3 -c "import sys,json; p=json.load(sys.stdin); assert [x['name'] for x in p]==['CI-Drucker'], p"
+          # PostgreSQL darf von außen nicht erreichbar sein
+          docker compose ps postgres --format '{{.Ports}}' | grep -q '5432->' && { echo "PostgreSQL ist von außen erreichbar!"; exit 1; } || true
+      - name: Protokolle bei Fehler
+        if: failure()
+        run: docker compose logs --no-color | tail -80

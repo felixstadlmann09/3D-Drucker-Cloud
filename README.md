@@ -30,7 +30,7 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 - **Trockner, Ersatzteile, Wartung, Kalibrierung:** Aufgaben nach Druckstunden, Hinweise bei knappem Vorrat.
 - **Verlauf:** abgeschlossene und abgebrochene Drucke mit Verbrauch.
 - **Direkt aus dem Slicer senden:** OrcaSlicer, PrusaSlicer, SuperSlicer und Cura können über die eingebaute OctoPrint-kompatible Schnittstelle G-Code an die Cloud schicken.
-- **Datenbank mit automatischer Sicherung:** SQLite im Hintergrund, täglich eine Kopie, die letzten 7 bleiben erhalten (Seite „System“).
+- **Datenbank mit automatischer Sicherung:** PostgreSQL (verschlüsselt, nur intern erreichbar) bei neuen Installationen, SQLite weiterhin möglich. Täglich eine Kopie, die letzten 7 bleiben erhalten. Umstellen mit `./migrate-to-postgres.sh`.
 - **Resin-Drucker** sind vollwertig dabei, mit eigenen Wartungsaufgaben und Dateien (.ctb, .goo, .pwmx …).
 
 | Kameraansicht (simuliert) | 3D-Vorschau |

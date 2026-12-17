@@ -85,3 +85,36 @@ def fingerprint() -> str | None:
         return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
     except Exception:
         return None
+
+
+def ensure_pg(folder: str, host: str = "postgres") -> None:
+    """Zertifikat für die PostgreSQL-Verbindung (Cloud <-> Datenbank). Gilt auch als eigene Vertrauensstelle (CA) für die Cloud,
+    die die Verbindung mit verify-full prüft: richtiger Server, verschlüsselt, nicht abhörbar."""
+    d = Path(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    crt, key = d / "server.crt", d / "server.key"
+    if crt.exists() and key.exists():
+        try:
+            c = x509.load_pem_x509_certificate(crt.read_bytes())
+            if c.not_valid_after_utc - datetime.datetime.now(datetime.timezone.utc) > datetime.timedelta(days=RENEW_DAYS):
+                return
+        except Exception:
+            pass
+    k = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host), x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .sign(k, hashes.SHA256()))
+    key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    key.chmod(0o640)  # der Datenbank-Container liest eine Kopie und setzt die Rechte selbst
+    crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    crt.chmod(0o644)
+
+
+if __name__ == "__main__":  # python -m app.tls /pgtls   (Start-Schritt der Datenbank, siehe docker-compose.yml)
+    import sys
+    ensure_pg(sys.argv[1] if len(sys.argv) > 1 else "/pgtls")

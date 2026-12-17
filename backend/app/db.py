@@ -1,10 +1,18 @@
-"""SQLite-Datenbank: Schema und kleine Hilfsfunktionen."""
+"""Datenbank: SQLite (Standard) oder PostgreSQL (DATABASE_URL). Schema und kleine Hilfsfunktionen, beide Systeme mit demselben Code."""
+import logging
+import re
 import sqlite3
 import threading
 import time
 from contextlib import contextmanager
 
 from . import config, crypto
+
+log = logging.getLogger("drucker-cloud")
+IS_PG = config.IS_PG
+if IS_PG:
+    import psycopg
+    from psycopg.rows import dict_row
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS printers(
@@ -49,8 +57,9 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL 
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created REAL NOT NULL, user_id INTEGER);
 CREATE TABLE IF NOT EXISTS users(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, pw TEXT NOT NULL,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, pw TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'viewer', created REAL NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS users_name_lower ON users(lower(name));
 CREATE TABLE IF NOT EXISTS notify(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, cfg TEXT NOT NULL DEFAULT '{}',
   on_done INTEGER NOT NULL DEFAULT 1, on_error INTEGER NOT NULL DEFAULT 1, on_low INTEGER NOT NULL DEFAULT 1,
@@ -58,10 +67,59 @@ CREATE TABLE IF NOT EXISTS notify(
 """
 
 _lock = threading.RLock()
-_conn: sqlite3.Connection | None = None
+_conn = None
+TABLES_NO_ID = {"batch_files", "settings", "sessions"}   # Tabellen ohne Zähler-Spalte id
+_LEFT = re.compile(r'(?<![\w"])left(?![\w"(])(?!\s+(?:outer\s+)?join)', re.I)   # "left" ist in PostgreSQL ein Schlüsselwort
+_INS = re.compile(r"\s*INSERT\s+INTO\s+(\w+)", re.I)
 
 
-def connect() -> sqlite3.Connection:
+_SCALAR = re.compile(r"\b(MAX|MIN)\(([^()]*,[^()]*)\)", re.I)   # SQLite: MAX(a,b) mit zwei Werten, PostgreSQL: GREATEST/LEAST
+
+
+def _pg_sql(sql: str) -> str:
+    sql = _SCALAR.sub(lambda m: ("GREATEST(" if m.group(1).upper() == "MAX" else "LEAST(") + m.group(2) + ")", sql)
+    return _LEFT.sub('"left"', sql.replace("%", "%%")).replace("?", "%s")
+
+
+def _pg_ddl(sql: str) -> str:
+    return re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY"))
+
+
+class _PG:
+    """Dünne Hülle um psycopg: gleiche Schreibweise (?) wie bei SQLite, Zeilen als Wörterbuch, automatisch wieder verbinden."""
+    def __init__(self):
+        self.c = None
+        self.connect()
+
+    def connect(self, wait: int = 90):
+        """Beim Start kann die Datenbank noch hochfahren (Docker): bis zu 90 Sekunden alle 2 Sekunden neu versuchen."""
+        t0 = time.time()
+        while True:
+            try:
+                self.c = psycopg.connect(config.DATABASE_URL, autocommit=True, row_factory=dict_row, connect_timeout=10)
+                return
+            except psycopg.OperationalError as e:
+                if time.time() - t0 > wait:
+                    raise
+                log.warning("Datenbank noch nicht bereit (%s). Neuer Versuch in 2 Sekunden.", str(e).splitlines()[0][:120])
+                time.sleep(2)
+
+    def execute(self, sql, args=()):
+        if self.c is None or self.c.closed or self.c.broken:
+            self.connect()
+        return self.c.execute(_pg_sql(sql), args)
+
+    def script(self, sql):
+        for st in _pg_ddl(sql).split(";"):
+            if st.strip():
+                self.c.execute(_LEFT.sub('"left"', st))
+
+    def close(self):
+        if self.c is not None:
+            self.c.close()
+
+
+def connect():
     global _conn
     if _conn is None:
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -70,23 +128,43 @@ def connect() -> sqlite3.Connection:
         except OSError:
             pass
         config.FILES_DIR.mkdir(parents=True, exist_ok=True)
-        _conn = sqlite3.connect(config.DB_PATH, check_same_thread=False, isolation_level=None)
-        _conn.row_factory = sqlite3.Row
-        _conn.execute("PRAGMA journal_mode=WAL")
-        _conn.execute("PRAGMA foreign_keys=ON")
-        _conn.executescript(SCHEMA)
-        _migrate(_conn)
+        if IS_PG:
+            c = _PG()
+            c.script(SCHEMA)
+        else:
+            c = sqlite3.connect(config.DB_PATH, check_same_thread=False, isolation_level=None)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA foreign_keys=ON")
+            c.executescript(SCHEMA)
+        _migrate(c)
+        _conn = c
     return _conn
 
 
 MIGRATIONS = [("printers", "auto_clear", "INTEGER NOT NULL DEFAULT 0"), ("queue", "batch_id", "INTEGER"), ("sessions", "user_id", "INTEGER")]
 
 
-def _migrate(c: sqlite3.Connection):
+def _migrate(c):
     """Rüstet Spalten nach, wenn die Datenbank von einer älteren Version stammt."""
     for table, col, ddl in MIGRATIONS:
-        if col not in [r["name"] for r in c.execute(f"PRAGMA table_info({table})")]:
+        if IS_PG:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {ddl}")
+        elif col not in [r["name"] for r in c.execute(f"PRAGMA table_info({table})")]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+def kind() -> str:
+    return "PostgreSQL" if IS_PG else "SQLite"
+
+
+def info() -> dict:
+    """Art, Version und Größe der Datenbank für die Systemseite."""
+    if IS_PG:
+        r = one("SELECT pg_database_size(current_database()) AS size, current_setting('server_version') AS v")
+        ssl = one("SELECT ssl, version, cipher FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
+        return {"database": f"PostgreSQL {r['v']}", "db_size": int(r["size"]), "db_tls": (f"{ssl['version']}, {ssl['cipher']}" if ssl and ssl["ssl"] else None)}
+    return {"database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0, "db_tls": None}
 
 
 def close():
@@ -146,7 +224,15 @@ def one(sql: str, args=()) -> dict | None:
 
 def run(sql: str, args=()) -> int:
     with _lock:
-        return connect().execute(sql, args).lastrowid
+        c = connect()
+        if IS_PG:
+            m = _INS.match(sql)
+            if m and m.group(1).lower() not in TABLES_NO_ID and "ON CONFLICT" not in sql.upper():
+                r = c.execute(sql + " RETURNING id", args).fetchone()
+                return r["id"] if r else 0
+            c.execute(sql, args)
+            return 0
+        return c.execute(sql, args).lastrowid
 
 
 def get_setting(key: str, default: str = "") -> str:

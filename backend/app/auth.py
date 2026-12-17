@@ -78,7 +78,7 @@ def login(name: str, pw: str, ip: str) -> str:
         _fails[k] = [t for t in _fails.get(k, []) if now - t < 300]
     if len(_fails["ip:" + ip]) >= 8 or len(_fails["u:" + name]) >= 12:
         raise HTTPException(429, "Zu viele Versuche. Bitte in ein paar Minuten erneut probieren.")
-    u = db.one("SELECT * FROM users WHERE name=?", (name,))
+    u = db.one("SELECT * FROM users WHERE lower(name)=lower(?)", (name,))
     ok = check_pw(pw, u["pw"] if u else _DUMMY)  # auch bei unbekanntem Namen rechnen, damit die Antwortzeit nichts verrät
     if not (u and ok):
         for k in keys:

@@ -156,12 +156,18 @@ def test_sicherung(api):
     r = api.post("/v1/system/backup")
     assert r.status_code == 201 and r.json()["size"] > 0
     s = api.get("/v1/system").json()
-    assert s["backups"] and s["database"] == "SQLite" and s["last_backup"]
-    import sqlite3
+    assert s["backups"] and s["last_backup"] and s["database"].startswith("PostgreSQL" if db.IS_PG else "SQLite")
     from app import config
-    c = sqlite3.connect(config.DATA_DIR / "backups" / s["backups"][0]["name"])
-    assert c.execute("SELECT COUNT(*) FROM printers").fetchone()[0] >= 1  # Kopie ist lesbar und enthält Daten
-    c.close()
+    f = config.DATA_DIR / "backups" / s["backups"][0]["name"]
+    if db.IS_PG:
+        import gzip
+        import json
+        assert len(json.loads(gzip.open(f, "rt").read())["tables"]["printers"]) >= 1  # Kopie ist lesbar und enthält Daten
+    else:
+        import sqlite3
+        c = sqlite3.connect(f)
+        assert c.execute("SELECT COUNT(*) FROM printers").fetchone()[0] >= 1
+        c.close()
 
 
 def _wuerfel(layers=20, typed=True):
@@ -464,6 +470,9 @@ def _roh(sql, args=()):
     import sqlite3
 
     from app import config
+    if db.IS_PG:
+        with db._lock:
+            return [tuple(r.values()) for r in db.connect().execute(sql, args).fetchall()]
     c = sqlite3.connect(config.DB_PATH)
     try:
         return c.execute(sql, args).fetchall()
@@ -476,7 +485,8 @@ def test_geheimnisse_liegen_verschluesselt_in_der_datei(api, client):
     ch = api.post("/v1/notify", json={"kind": "discord", "name": "D", "cfg": {"url": "https://discord.example/api/webhooks/WEBHOOK-GEHEIMNIS"}}).json()["id"]
     roh = str(_roh("SELECT api_key FROM printers WHERE id=?", (pid,))) + str(_roh("SELECT cfg FROM notify WHERE id=?", (ch,))) + str(_roh("SELECT value FROM settings WHERE key='api_key'"))
     assert "GEHEIMNIS" not in roh and roh.count("enc1:") == 3
-    assert "GEHEIMNIS" not in open(__import__("app.config", fromlist=["x"]).DB_PATH, "rb").read().decode("latin-1")  # auch nicht irgendwo in der Datei
+    if not db.IS_PG:
+        assert "GEHEIMNIS" not in open(__import__("app.config", fromlist=["x"]).DB_PATH, "rb").read().decode("latin-1")  # auch nicht irgendwo in der Datei
     # die App selbst sieht den Klartext weiterhin
     assert db.one("SELECT api_key FROM printers WHERE id=?", (pid,))["api_key"] == "DRUCKER-GEHEIMNIS-123"
     key = api.get("/v1/slicer").json()["api_key"]
@@ -485,7 +495,11 @@ def test_geheimnisse_liegen_verschluesselt_in_der_datei(api, client):
     # Backup enthält ebenfalls nur Verschlüsseltes
     b = api.post("/v1/system/backup").json()
     from app import config
-    assert b"GEHEIMNIS" not in (config.DATA_DIR / "backups" / b["name"]).read_bytes()
+    raw = (config.DATA_DIR / "backups" / b["name"]).read_bytes()
+    if b["name"].endswith(".gz"):
+        import gzip
+        raw = gzip.decompress(raw)
+    assert b"GEHEIMNIS" not in raw
     api.delete(f"/v1/notify/{ch}"); api.delete(f"/v1/printers/{pid}")
 
 
@@ -547,3 +561,16 @@ def test_zertifikat_wird_erzeugt_und_erneuert(tmp_path, monkeypatch):
     tls.ensure()  # neuer Name: Zertifikat wird erneuert
     assert "anderer.name" in x509.load_pem_x509_certificate(open(cert, "rb").read()).extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
     assert len(tls.fingerprint().split(":")) == 32
+
+
+def test_sicherung_zurueckspielen(api, tmp_path):
+    from app import dbtool
+    api.post("/v1/printers", json={"name": "Rundreise", "link": "Simulator", "api_key": "RT-GEHEIM"})
+    vorher = {t: db.one(f"SELECT COUNT(*) AS n FROM {t}")["n"] for t in dbtool.TABLES}
+    f = tmp_path / "s.json.gz"
+    dbtool.export_to(f)
+    api.post("/v1/printers", json={"name": "Danach", "link": "Simulator"})  # kommt nach der Sicherung dazu und muss beim Zurückspielen verschwinden
+    dbtool.import_tables(__import__("json").loads(__import__("gzip").open(f, "rt").read())["tables"], replace=True)
+    assert {t: db.one(f"SELECT COUNT(*) AS n FROM {t}")["n"] for t in dbtool.TABLES} == vorher
+    assert db.one("SELECT api_key FROM printers WHERE name='Rundreise'")["api_key"] == "RT-GEHEIM"  # Geheimnisse bleiben les- und verschlüsselbar
+    assert api.post("/v1/printers", json={"name": "NachRestore", "link": "Simulator"}).status_code == 201  # Zähler läuft sauber weiter
