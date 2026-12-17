@@ -859,11 +859,11 @@ def slicer_info(request: Request):
 
 
 # ───────────── System ─────────────
-@router.get("/system")
+@admin.get("/system")
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.5.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+    return {"version": "0.5.1", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None, "security": security_info()}
 
@@ -876,7 +876,7 @@ def security_info() -> dict:
             "cookie_secure": config.COOKIE_SECURE, "fingerprint": tls.fingerprint() if config.TLS else None}
 
 
-@router.get("/system/cert")
+@admin.get("/system/cert")
 def system_cert():
     cert, _ = tls.paths()
     if not cert.exists():

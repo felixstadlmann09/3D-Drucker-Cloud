@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.5.1 (17.12.2026)
+- **Zahnrad unten in der Seitenleiste** mit dem angemeldeten Namen und der Rolle. „System“ steht nicht mehr im Hauptmenü.
+- **System (Benutzer, Sicherungen, Benachrichtigungen, Sicherheit) nur noch für Admins**, auch auf dem Server abgesichert. Alle anderen sehen unter dem Zahnrad nur „Mein Konto“ (Passwort ändern).
+
 ## 0.5.0 (17.12.2026)
 - **HTTPS eingebaut** (TLS 1.2/1.3, selbst erzeugtes ECDSA-Zertifikat, Standard an, `TLS=off` für eigenen Proxy). Sitzungs-Cookie nur über HTTPS. Zertifikat und Fingerabdruck auf der Seite „System“.
 - **Geheimnisse verschlüsselt gespeichert** (AES-256-GCM): Drucker-Schlüssel, Webhooks, Mail-Passwort, API-Schlüssel. Hauptschlüssel in `data/secret.key` oder `SECRET_KEY`. Altbestand wird beim Start automatisch verschlüsselt.
