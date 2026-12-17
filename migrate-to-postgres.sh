@@ -7,15 +7,17 @@ cd "$(dirname "$0")"
 
 [ -f .env ] || cp .env.example .env
 if grep -q '^DATABASE_URL=' .env; then echo "Diese Installation nutzt schon PostgreSQL. Nichts zu tun."; exit 0; fi
-if [ ! -f data/drucker-cloud.sqlite3 ]; then echo "Keine SQLite-Datenbank in data/ gefunden. Für eine neue Installation nutze ./install.sh" >&2; exit 1; fi
+# Die Dateien in data/ gehören dem Benutzer des Containers (10001), darum wird dort drin gearbeitet und nicht auf dem Server selbst.
+im_container() { docker compose run --rm -T --no-deps --entrypoint sh drucker-cloud -c "$1"; }
+
+if ! im_container '[ -f /data/drucker-cloud.sqlite3 ]' 2>/dev/null; then echo "Keine SQLite-Datenbank in data/ gefunden. Für eine neue Installation nutze ./install.sh" >&2; exit 1; fi
 
 echo "1/6 Cloud anhalten (damit sich während des Umzugs nichts ändert)"
 docker compose stop drucker-cloud || true
 
 echo "2/6 Sicherheitskopie der SQLite-Datenbank anlegen"
 STAMP=$(date +%Y%m%d-%H%M%S)
-cp data/drucker-cloud.sqlite3 "data/vor-umzug-$STAMP.sqlite3.kopie"
-[ -f data/drucker-cloud.sqlite3-wal ] && cp data/drucker-cloud.sqlite3-wal "data/vor-umzug-$STAMP.sqlite3.kopie-wal" || true
+im_container "cp /data/drucker-cloud.sqlite3 /data/vor-umzug-$STAMP.sqlite3.kopie; if [ -f /data/drucker-cloud.sqlite3-wal ]; then cp /data/drucker-cloud.sqlite3-wal /data/vor-umzug-$STAMP.sqlite3.kopie-wal; fi"
 
 echo "3/6 PostgreSQL-Einstellungen in .env eintragen (zufälliges Passwort)"
 PW=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -34,11 +36,11 @@ for i in $(seq 1 60); do
 done
 
 echo "5/6 Daten von SQLite nach PostgreSQL kopieren"
-docker compose run --rm --no-deps drucker-cloud python -m app.dbtool migrate
+docker compose run --rm -T --no-deps drucker-cloud python -m app.dbtool migrate
 
 echo "6/6 Cloud mit PostgreSQL starten"
 docker compose up -d --build
 
 echo
-echo "Fertig. Die Cloud läuft jetzt mit PostgreSQL. Die alte Datei liegt noch als Kopie in data/ (data/drucker-cloud.sqlite3.migriert)."
+echo "Fertig. Die Cloud läuft jetzt mit PostgreSQL. Die alte Datei liegt noch als Kopie in data/ (drucker-cloud.sqlite3.migriert)."
 echo "Wenn alles passt, kannst du die Kopien (*.migriert, *.kopie) später löschen."
