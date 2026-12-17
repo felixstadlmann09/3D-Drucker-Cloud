@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.5.0 (17.12.2026)
+- **HTTPS eingebaut** (TLS 1.2/1.3, selbst erzeugtes ECDSA-Zertifikat, Standard an, `TLS=off` für eigenen Proxy). Sitzungs-Cookie nur über HTTPS. Zertifikat und Fingerabdruck auf der Seite „System“.
+- **Geheimnisse verschlüsselt gespeichert** (AES-256-GCM): Drucker-Schlüssel, Webhooks, Mail-Passwort, API-Schlüssel. Hauptschlüssel in `data/secret.key` oder `SECRET_KEY`. Altbestand wird beim Start automatisch verschlüsselt.
+- **Stärkere Passwort-Hashes** (scrypt N=32768), alte Hashes werden beim nächsten Anmelden erneuert. Mindestlänge 10. Bremse pro Konto zusätzlich zur Bremse pro Adresse.
+- Sitzungs-Tokens nur noch als Hash gespeichert (bestehende Sitzungen enden, einmal neu anmelden).
+- Sicherheits-Kopfzeilen (CSP, X-Frame-Options, nosniff …) und Herkunftsprüfung gegen Angriffe aus fremden Webseiten.
+- Datenordner und Sicherungen nur für den Dienst lesbar. Das Startpasswort wird nach der ersten Passwortänderung des Admins gelöscht.
+- **Hinweis zum Update:** Die Adresse ist jetzt `https://…:8080`.
+
 ## 0.4.0 (17.12.2026)
 - **Benachrichtigungen** bei Druck fertig, Fehler/Abbruch, Serie fertig oder pausiert und knappem Material: Discord, Handy-Push (ntfy), E-Mail, Webhook. Testknopf pro Kanal, Zugangsdaten werden nie zurückgegeben.
 - **Konten mit Rollen** (Admin, Bediener, Nur ansehen). Das bisherige gemeinsame Passwort wird zum Konto `admin`. Admin-Schutz: letzter Admin und eigenes Konto nicht löschbar, Passwortwechsel meldet andere Geräte ab.

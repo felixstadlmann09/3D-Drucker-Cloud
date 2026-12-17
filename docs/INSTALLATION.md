@@ -60,7 +60,8 @@ Das erste Bauen dauert einige Minuten. Das Passwort steht danach auch in `data/E
 
 ## 5. Anmelden
 
-1. Öffne im Browser `http://<Adresse-des-Servers>:8080`. Die Adresse ist der Name oder die IP des Servers in deinem Heimnetz.
+1. Öffne im Browser `https://<Adresse-des-Servers>:8080`. Die Adresse ist der Name oder die IP des Servers in deinem Heimnetz. **Wichtig: `https://`, nicht `http://`.**
+   Beim ersten Mal warnt der Browser vor dem Zertifikat („Verbindung nicht sicher“). Das ist normal: Die Cloud erzeugt ihr Zertifikat selbst, damit alles verschlüsselt läuft. Die Verbindung ist trotzdem verschlüsselt. Klicke auf „Erweitert“ und „Weiter“. Den Fingerabdruck zum Vergleichen und das Zertifikat zum Installieren findest du unter **System, Sicherheit und Verschlüsselung**.
 2. Gib als Name `admin` und das Passwort aus Schritt 4 ein.
 3. Notiere das Passwort und lösche danach die Datei `data/ERSTES_PASSWORT.txt`.
 
@@ -129,6 +130,15 @@ tar czf drucker-cloud-backup-$(date +%F).tar.gz data
 
 Wiederherstellen: Dienst mit `docker compose down` stoppen, Archiv mit `tar xzf <Datei>` im Projektordner entpacken, mit `docker compose up -d` starten.
 
+### Verschlüsselung und Schlüssel sichern
+
+- Verbindung: HTTPS (TLS 1.2/1.3). Kommst du über eine andere Adresse oder einen Namen als gewohnt und der Browser meldet einen Namensfehler, trage ihn in `.env` bei `TLS_NAMES=` ein (kommagetrennt) und starte neu: `docker compose up -d`.
+- Gespeicherte Geheimnisse (Drucker-Schlüssel, Webhooks, Mail-Passwort) sind mit AES-256-GCM verschlüsselt. Der Schlüssel liegt in `data/secret.key`.
+- **Sichere `data/secret.key` getrennt von den Datenbank-Sicherungen** (z. B. in deinem Passwortmanager). Die Sicherungen in `data/backups` enthalten nur Verschlüsseltes. Geht der Schlüssel verloren, musst du Drucker-Schlüssel und Benachrichtigungen neu eintragen, die Konten und Passwörter bleiben.
+- Slicer (OrcaSlicer, PrusaSlicer): Sie müssen dem selbst erzeugten Zertifikat vertrauen. Lade es unter System herunter und trage es im Slicer als Zertifikatsdatei ein, oder nutze statt des direkten Sendens den Datei-Upload im Browser.
+- Eigenes, vertrauenswürdiges Zertifikat: Setze einen Proxy (Caddy, Traefik, Nginx Proxy Manager) davor, stelle `TLS=off` ein und lasse den Proxy HTTPS machen.
+- Die Web-App (Offline-Gerüst) funktioniert nur mit einem vom Gerät als vertrauenswürdig erkannten Zertifikat. „Zum Startbildschirm hinzufügen“ geht immer.
+
 ### Weitere Benutzer und Rollen
 
 Unter **System, Benutzer** legst du weitere Konten an: *Admin* (darf alles), *Bediener* (drucken, Material, Serien, aber keine Drucker, Konten oder Systemeinstellungen) und *Nur ansehen*. Ein Ansehen-Konto kann nichts verändern und sieht den API-Schlüssel nicht. Das eigene Passwort ändert jeder unter **System, Mein Konto**.
@@ -151,6 +161,8 @@ Mit **Test senden** prüfst du jeden Kanal. Die Zugangsdaten liegen in der Daten
 Öffne die Cloud im Browser des Handys und wähle „Zum Startbildschirm hinzufügen“ (iPhone: Teilen, „Zum Home-Bildschirm“). Dann startet sie wie eine App. Das Installieren-Fenster von Chrome erscheint nur bei `https://` oder auf dem Server selbst (`localhost`). Im reinen Heimnetz mit `http://` funktioniert das Hinzufügen über das Browser-Menü trotzdem. Die App zeigt nie veraltete Druckerstände, ohne Verbindung öffnet sie nur das Gerüst.
 
 ### Passwort ändern
+
+(Mindestens 10 Zeichen.)
 
 Trage in der Datei `.env` die Zeile `ADMIN_PASSWORD=dein-neues-passwort` ein, dann:
 

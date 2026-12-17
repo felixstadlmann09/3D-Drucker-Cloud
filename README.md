@@ -69,7 +69,7 @@ git clone https://github.com/felixstadlmann09/3D-Drucker-Cloud.git && cd 3D-Druc
 ```
 *Lädt das Projekt, wechselt in den Ordner und startet die Installation. Das Skript legt `.env` und `data/` an, baut das Image, startet den Dienst und zeigt dein Passwort. Es fragt nach nichts.*
 
-Danach im Browser öffnen: `http://<Adresse-des-Servers>:8080`.
+Danach im Browser öffnen: `https://<Adresse-des-Servers>:8080` (der Browser warnt einmal vor dem selbst erzeugten Zertifikat, siehe [Installation](docs/INSTALLATION.md)).
 
 📖 **Ausführliche Anleitung mit allen Schritten:** [docs/INSTALLATION.md](docs/INSTALLATION.md)
 
@@ -90,6 +90,7 @@ Browser  ←HTTP→  Drucker-Cloud (FastAPI)  ──  SQLite-Datenbank + Dateisp
 ## 🔒 Sicherheit
 
 - Nur im Heimnetz betreiben, von außen nur per VPN (WireGuard, Tailscale). Drucker nie direkt ins Internet stellen.
+- **Verschlüsselt:** HTTPS (TLS 1.2/1.3) ist eingebaut, Passwörter nur als scrypt-Hash, Geheimnisse in der Datenbank mit AES-256-GCM, Sitzungen nur als Hash. Details und Grenzen in [SECURITY.md](SECURITY.md).
 - Anmeldung mit Name und Passwort (Konto `admin`, Passwort beim ersten Start erzeugt), Rollen Admin, Bediener und „Nur ansehen“, API-Schlüssel für Slicer und Waage.
 - Container ohne Root-Rechte, schreibgeschützt, ohne Sonderrechte.
 - Mehr in [SECURITY.md](SECURITY.md).

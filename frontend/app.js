@@ -219,6 +219,16 @@ function pgHistory() {
 }
 
 const mb = (n) => (n / 1048576).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+function secCard() {
+  const c = S.d.system.security, row = (ok, k, v) => `<tr><th><span class="row" style="gap:8px;flex-wrap:nowrap">${dot(ok ? '#1E8E4E' : '#C25E00')}${k}</span></th><td>${v}</td></tr>`;
+  return `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherheit und Verschlüsselung</span><span>${c.tls && c.passwords_ok ? 'Alles aktiv' : 'Bitte prüfen'}</span></div><div class="sc"><table class="t" style="min-width:560px"><tbody>
+    ${row(c.passwords_ok, 'Passwörter', esc(c.passwords) + '. Gespeichert wird nur ein Hash, nie das Passwort.')}
+    ${row(true, 'Gespeicherte Geheimnisse', esc(c.secrets) + ': Drucker-Schlüssel, Webhooks, Mail-Passwort und API-Schlüssel. Schlüssel aus: ' + esc(c.key_source) + '.')}
+    ${row(c.tls, 'Verbindung zum Browser', esc(c.tls_text) + (c.fingerprint ? `<div class="mute" style="font-size:13px;font-weight:400;word-break:break-all">Fingerabdruck: ${esc(c.fingerprint)}</div><a href="/v1/system/cert" download>Zertifikat herunterladen</a>` : ''))}
+    ${row(c.cookie_secure, 'Anmelde-Cookie', c.cookie_secure ? 'nur über HTTPS, nicht für Skripte lesbar' : 'nicht auf „nur HTTPS“ gesetzt')}
+    ${row(true, 'Sitzungen', 'in der Datenbank nur als Hash')}
+  </tbody></table></div><p class="mute" style="margin:0;padding:10px 16px 16px">Ehrlich dazu: Die Datenbankdatei selbst ist nicht als Ganzes verschlüsselt, Namen, Verlauf und Material sind lesbar. Für den ganzen Datenträger nutze die Festplattenverschlüsselung des Servers (LUKS, BitLocker). Verbindungen zwischen Cloud und Druckern laufen im Heimnetz meist unverschlüsselt, weil Klipper, OctoPrint und PrusaLink kein HTTPS sprechen.</p></section>`;
+}
 function accountCards() {
   const me = `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">Mein Konto</span><span>${esc(S.me.name)} · ${ROLE[S.me.role]}</span></div><div class="pad row" style="gap:12px"><button class="b" data-a="me_pw">Passwort ändern</button><button class="b" data-a="app_install" id="inst" ${window.dcInstall ? "" : "hidden"}>Als App installieren</button><span class="mute" style="flex:1 1 280px">Auf dem Handy: im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann öffnet sich die Cloud wie eine App.</span></div></section>`;
   if (S.me.role !== 'admin' || !S.d.users) return me;
@@ -230,7 +240,7 @@ function accountCards() {
 }
 function userForm(u) {
   const v = u ? { name: u.name, role: u.role, password: '' } : { name: '', role: 'viewer', password: '' };
-  form({ title: u ? 'Benutzer ändern: ' + u.name : 'Benutzer hinzufügen', text: 'Das Passwort braucht mindestens 8 Zeichen. Du gibst es dem Benutzer weiter, es wird nur als Hash gespeichert.', v,
+  form({ title: u ? 'Benutzer ändern: ' + u.name : 'Benutzer hinzufügen', text: 'Das Passwort braucht mindestens 10 Zeichen. Du gibst es dem Benutzer weiter, es wird nur als Hash gespeichert.', v,
     fields: [...(u ? [] : [{ key: 'name', label: 'Name', need: 1, wide: 1 }]), { key: 'role', label: 'Rolle', wide: 1, opts: [['viewer', 'Nur ansehen'], ['operator', 'Bediener'], ['admin', 'Admin']] }, { key: 'password', label: u ? 'Neues Passwort (leer = behalten)' : 'Passwort', type: 'password', need: !u, wide: 1 }],
     save: async (x) => { if (u) await api('PUT', '/users/' + u.id, { role: x.role, password: x.password || null }); else await api('POST', '/users', { name: x.name.trim(), password: x.password, role: x.role }); toast('Gespeichert'); } });
 }
@@ -247,7 +257,7 @@ function notifyForm(c) {
 }
 function pwForm() {
   const v = { old: '', new: '' };
-  form({ title: 'Passwort ändern', text: 'Auf allen anderen Geräten wirst du danach abgemeldet.', v, fields: [{ key: 'old', label: 'Altes Passwort', type: 'password', need: 1, wide: 1 }, { key: 'new', label: 'Neues Passwort (mindestens 8 Zeichen)', type: 'password', need: 1, wide: 1 }], save: async (x) => { await api('POST', '/me/password', { old: x.old, new: x.new }); toast('Passwort geändert'); } });
+  form({ title: 'Passwort ändern', text: 'Auf allen anderen Geräten wirst du danach abgemeldet.', v, fields: [{ key: 'old', label: 'Altes Passwort', type: 'password', need: 1, wide: 1 }, { key: 'new', label: 'Neues Passwort (mindestens 10 Zeichen)', type: 'password', need: 1, wide: 1 }], save: async (x) => { await api('POST', '/me/password', { old: x.old, new: x.new }); toast('Passwort geändert'); } });
 }
 function pgSystem() {
   const y = S.d.system, c = y.counts;
@@ -255,7 +265,7 @@ function pgSystem() {
     `<div class="flex"><section class="card" style="flex:1 1 320px"><h2>Datenbank</h2><dl class="facts pad" style="margin:0;grid-template-columns:repeat(2,minmax(0,1fr))"><div><dt>Art</dt><dd>${esc(y.database)}</dd></div><div><dt>Größe</dt><dd>${mb(y.db_size)}</dd></div><div><dt>Hochgeladene Dateien</dt><dd>${mb(y.files_size)}</dd></div><div><dt>Version</dt><dd>${esc(y.version)}</dd></div><div><dt>Drucker</dt><dd>${c.printers}</dd></div><div><dt>Dateien</dt><dd>${c.files}</dd></div><div><dt>Material</dt><dd>${c.materials}</dd></div><div><dt>Abgeschlossene Drucke</dt><dd>${c.history}</dd></div></dl></section>
     <section class="card" style="flex:2 1 420px"><div class="ch"><span style="color:var(--ink);font-weight:600">Sicherungen</span><span>${y.last_backup ? 'zuletzt ' + tm(y.last_backup) : 'noch keine'}</span></div><div class="pad col" style="gap:8px"><p class="mute" style="margin:0">Die Datenbank wird jeden Tag automatisch im Hintergrund gesichert. Die letzten 7 Kopien bleiben im Ordner <code>data/backups</code> auf dem Server.</p>
     <div class="sc"><table class="t" style="min-width:380px"><tbody>${y.backups.map((b) => `<tr><th>${esc(b.name)}</th><td>${mb(b.size)}</td><td>${tm(b.at)}</td></tr>`).join('') || '<tr><td class="mute">Noch keine Sicherung.</td></tr>'}</tbody></table></div></div></section></div>
-    ${accountCards()}<section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
+    ${secCard()}${accountCards()}<section class="card"><h2>Über die Drucker-Cloud</h2><div class="pad col" style="gap:8px"><p style="margin:0">Die Drucker-Cloud läuft komplett auf deinem eigenen Server, es geht nichts ins Internet.</p><p style="margin:0"><b>Mit KI gemacht:</b> Diese Software wurde mit Hilfe von künstlicher Intelligenz (Claude von Anthropic) entwickelt. Sie ist getestet, aber noch nicht an vielen echten Druckern erprobt. Prüfe wichtige Einstellungen und beaufsichtige Drucke.</p><p style="margin:0">Fragen, Hilfe und Ideen gibt es auf dem Discord-Server der Drucker-Cloud. Den Einladungslink findest du auf der GitHub-Seite des Projekts.</p></div></section>`;
 }
 
 /* ───────── 3D-Vorschau und Kamera ───────── */
@@ -442,3 +452,5 @@ async function start() {
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.dcInstall = e; const b = $('#inst'); if (b) b.hidden = false; });
 setInterval(() => { $('#clock').textContent = new Date().toLocaleString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }); }, 1000);
 (async () => { try { const s = await api('GET', '/session'); s.logged_in ? start() : showLogin(); $('#logout').hidden = !s.auth_required; } catch (e) { document.body.innerHTML = '<p style="padding:24px">Der Server antwortet nicht.</p>'; } })();
+
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

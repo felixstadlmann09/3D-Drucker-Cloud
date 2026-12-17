@@ -455,3 +455,94 @@ def test_benachrichtigung_fehler_sind_verstaendlich(api):
             assert False, kind
         except ValueError as e:
             assert str(e)
+
+
+# ───────────── Verschlüsselung und Sicherheit ─────────────
+def _roh(sql, args=()):
+    """Liest direkt aus der Datenbankdatei, so wie es jemand mit einer gestohlenen Kopie täte."""
+    import sqlite3
+
+    from app import config
+    c = sqlite3.connect(config.DB_PATH)
+    try:
+        return c.execute(sql, args).fetchall()
+    finally:
+        c.close()
+
+
+def test_geheimnisse_liegen_verschluesselt_in_der_datei(api, client):
+    pid = api.post("/v1/printers", json={"name": "Geheim", "link": "Simulator", "api_key": "DRUCKER-GEHEIMNIS-123"}).json()["id"]
+    ch = api.post("/v1/notify", json={"kind": "discord", "name": "D", "cfg": {"url": "https://discord.example/api/webhooks/WEBHOOK-GEHEIMNIS"}}).json()["id"]
+    roh = str(_roh("SELECT api_key FROM printers WHERE id=?", (pid,))) + str(_roh("SELECT cfg FROM notify WHERE id=?", (ch,))) + str(_roh("SELECT value FROM settings WHERE key='api_key'"))
+    assert "GEHEIMNIS" not in roh and roh.count("enc1:") == 3
+    assert "GEHEIMNIS" not in open(__import__("app.config", fromlist=["x"]).DB_PATH, "rb").read().decode("latin-1")  # auch nicht irgendwo in der Datei
+    # die App selbst sieht den Klartext weiterhin
+    assert db.one("SELECT api_key FROM printers WHERE id=?", (pid,))["api_key"] == "DRUCKER-GEHEIMNIS-123"
+    key = api.get("/v1/slicer").json()["api_key"]
+    assert key and not key.startswith("enc1:")
+    assert client.get("/api/version", headers={"X-Api-Key": key}).status_code == 200  # Schlüsselprüfung klappt trotz Verschlüsselung
+    # Backup enthält ebenfalls nur Verschlüsseltes
+    b = api.post("/v1/system/backup").json()
+    from app import config
+    assert b"GEHEIMNIS" not in (config.DATA_DIR / "backups" / b["name"]).read_bytes()
+    api.delete(f"/v1/notify/{ch}"); api.delete(f"/v1/printers/{pid}")
+
+
+def test_altbestand_wird_beim_start_verschluesselt_und_alter_hash_erneuert(api, client):
+    from app import auth, crypto
+    db.run("INSERT INTO printers(name,short,kind,link,addr,cam,api_key,created) VALUES('Alt','Alt','fdm','Simulator','','','KLARTEXT-ALT',0)")
+    legacy = (lambda salt: salt.hex() + "$" + __import__("hashlib").scrypt(b"altespasswort1", salt=salt, n=2**14, r=8, p=1, dklen=32).hex())(b"0123456789abcdef")
+    uid = db.run("INSERT INTO users(name,pw,role,created) VALUES('altuser',?,'viewer',0)", (legacy,))
+    db.migrate_secrets()
+    assert "KLARTEXT" not in str(_roh("SELECT api_key FROM printers WHERE name='Alt'"))
+    assert db.one("SELECT api_key FROM printers WHERE name='Alt'")["api_key"] == "KLARTEXT-ALT"
+    client.cookies.clear()
+    assert client.post("/v1/login", json={"name": "altuser", "password": "altespasswort1"}).status_code == 200  # altes Format funktioniert
+    assert db.one("SELECT pw FROM users WHERE id=?", (uid,))["pw"].startswith("s2$")  # und wird erneuert
+    client.cookies.clear()
+    assert client.post("/v1/login", json={"name": "altuser", "password": "altespasswort1"}).status_code == 200
+    db.run("DELETE FROM users WHERE id=?", (uid,)); db.run("DELETE FROM printers WHERE name='Alt'")
+    # Manipulation wird erkannt, falscher Schlüssel liefert nichts statt Müll
+    t = crypto.enc("geheim")
+    assert crypto.dec(t) == "geheim" and t != crypto.enc("geheim")  # frischer Nonce pro Wert
+    assert crypto.dec(t[:-4] + ("AAAA" if not t.endswith("AAAA") else "BBBB")) == ""
+
+
+def test_sitzungen_nur_als_hash_gespeichert(api, client):
+    token = client.cookies.get("dc_session")
+    assert token and token not in str(_roh("SELECT token FROM sessions"))
+
+
+def test_kopfzeilen_und_herkunftspruefung(api, client):
+    r = client.get("/v1/me")
+    assert "default-src 'self'" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    # Änderung, die von einer fremden Webseite käme, wird abgelehnt (Cookie würde sonst mitgeschickt)
+    assert client.post("/v1/materials", json={"material": "X"}, headers={"Origin": "https://boese.example"}).status_code == 403
+    assert client.post("/v1/me/password", json={"old": "x", "new": "yyyyyyyyyyyy"}, headers={"Origin": "http://testserver"}).status_code == 422  # eigene Herkunft erreicht die Anwendung
+
+
+def test_login_bremse_pro_konto(client):
+    client.cookies.clear()
+    from app import auth
+    auth._fails.clear()
+    codes = [client.post("/v1/login", json={"name": "opfer", "password": "falsch"}, headers={"X-Forwarded-For": f"10.0.0.{i}"}).status_code for i in range(14)]
+    assert 429 in codes
+    auth._fails.clear()
+
+
+def test_zertifikat_wird_erzeugt_und_erneuert(tmp_path, monkeypatch):
+    from app import config, tls
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "TLS_NAMES", ["drucker.heim", "192.168.5.7"])
+    cert, key = tls.ensure()
+    from cryptography import x509
+    c = x509.load_pem_x509_certificate(open(cert, "rb").read())
+    san = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert "drucker.heim" in san.get_values_for_type(x509.DNSName) and "192.168.5.7" in {str(i) for i in san.get_values_for_type(x509.IPAddress)}
+    assert oct((tmp_path / "tls" / "key.pem").stat().st_mode & 0o777) == "0o600"  # Schlüssel nur für den Dienst lesbar
+    assert tls.ensure() == (cert, key) and open(cert, "rb").read() == c.public_bytes(__import__("cryptography").hazmat.primitives.serialization.Encoding.PEM)  # unverändert
+    monkeypatch.setattr(config, "TLS_NAMES", ["anderer.name"])
+    tls.ensure()  # neuer Name: Zertifikat wird erneuert
+    assert "anderer.name" in x509.load_pem_x509_certificate(open(cert, "rb").read()).extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+    assert len(tls.fingerprint().split(":")) == 32

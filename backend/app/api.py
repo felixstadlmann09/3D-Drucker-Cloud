@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import adapters, auth, backup, config, db, gcodemeta, guard, notify, preview, production, service
+from . import adapters, auth, backup, config, crypto, db, gcodemeta, guard, notify, preview, production, service, tls
 from .adapters import AdapterError
 
 public = APIRouter(prefix="/v1")
@@ -49,7 +49,7 @@ def me(request: Request):
 
 class PwChange(BaseModel):
     old: str
-    new: str = Field(min_length=8, max_length=200)
+    new: str = Field(min_length=10, max_length=200)
 
 
 @router.post("/me/password")
@@ -59,7 +59,9 @@ def me_password(d: PwChange, request: Request):
     if not row or not auth.check_pw(d.old, row["pw"]):
         raise HTTPException(422, "Das alte Passwort stimmt nicht.")
     db.run("UPDATE users SET pw=? WHERE id=?", (auth.hash_pw(d.new), u["id"]))
-    db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], request.cookies.get(auth.COOKIE, "")))  # andere Geräte abmelden
+    db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], auth.tok_hash(request.cookies.get(auth.COOKIE, ""))))  # andere Geräte abmelden
+    if u["role"] == "admin":
+        (config.DATA_DIR / "ERSTES_PASSWORT.txt").unlink(missing_ok=True)  # das Startpasswort ist ersetzt, die Datei nicht mehr nötig
     return {"ok": True}
 
 
@@ -69,13 +71,13 @@ admin = APIRouter(prefix="/v1", dependencies=[Depends(auth.require_user), Depend
 
 class UserIn(BaseModel):
     name: str = Field(min_length=1, max_length=60, pattern=r"^[^\s<>&\"']+$")
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=10, max_length=200)
     role: Literal["admin", "operator", "viewer"] = "viewer"
 
 
 class UserEdit(BaseModel):
     role: Literal["admin", "operator", "viewer"] | None = None
-    password: str | None = Field(None, min_length=8, max_length=200)
+    password: str | None = Field(None, min_length=10, max_length=200)
 
 
 def _user_out(u: dict) -> dict:
@@ -154,7 +156,7 @@ def notify_list():
 @admin.post("/notify", status_code=201)
 def notify_add(d: NotifyIn):
     cid = db.run("INSERT INTO notify(kind,name,cfg,on_done,on_error,on_low,enabled) VALUES(?,?,?,?,?,?,?)",
-                 (d.kind, d.name.strip(), json.dumps(_cfg_merge(d.kind, d.cfg, {})), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled)))
+                 (d.kind, d.name.strip(), crypto.enc(json.dumps(_cfg_merge(d.kind, d.cfg, {}))), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled)))
     return notify.public(db.one("SELECT * FROM notify WHERE id=?", (cid,)))
 
 
@@ -163,7 +165,7 @@ def notify_edit(cid: int, d: NotifyIn):
     c = not_found(db.one("SELECT * FROM notify WHERE id=?", (cid,)), "Kanal")
     cfg = _cfg_merge(c["kind"], d.cfg, json.loads(c["cfg"] or "{}"))
     db.run("UPDATE notify SET name=?,cfg=?,on_done=?,on_error=?,on_low=?,enabled=? WHERE id=?",
-           (d.name.strip(), json.dumps(cfg), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled), cid))
+           (d.name.strip(), crypto.enc(json.dumps(cfg)), int(d.on_done), int(d.on_error), int(d.on_low), int(d.enabled), cid))
     return notify.public(db.one("SELECT * FROM notify WHERE id=?", (cid,)))
 
 
@@ -243,7 +245,7 @@ async def printer_add(d: PrinterIn):
         raise HTTPException(422, "Adresse im Heimnetz fehlt.")
     name = d.name.strip()
     pid = db.run("INSERT INTO printers(name,short,kind,link,addr,cam,api_key,bed_x,bed_y,bed_z,auto_clear,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), d.api_key, d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), time.time()))
+                 (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), crypto.enc(d.api_key), d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), time.time()))
     items = ([("FEP-Folie prüfen oder tauschen", 80, "care"), ("Resinwanne reinigen", 40, "care"), ("Z-Achse schmieren", 200, "care"),
               ("Belichtungszeit kalibrieren (Testdruck)", 100, "cal"), ("Bauplatte nivellieren", 150, "cal")] if d.kind == "resin" else
              [("Druckplatte gründlich reinigen", 50, "care"), ("Düse prüfen oder tauschen", 300, "care"), ("Druckbett kalibrieren (Z-Offset)", 150, "cal")])
@@ -260,7 +262,7 @@ async def printer_edit(pid: int, d: PrinterIn):
     key = d.api_key or p["api_key"]
     await _guard(d, key)
     db.run("UPDATE printers SET name=?,short=?,link=?,addr=?,cam=?,api_key=?,bed_x=?,bed_y=?,bed_z=?,auto_clear=? WHERE id=?",
-           (d.name.strip(), (d.short or d.name).strip(), d.link, d.addr.strip(), d.cam.strip(), key, d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), pid))
+           (d.name.strip(), (d.short or d.name).strip(), d.link, d.addr.strip(), d.cam.strip(), crypto.enc(key), d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), pid))
     await service.poll_printer(service.printer(pid))
     return printer_out(service.printer(pid))
 
@@ -861,9 +863,25 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.4.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
+    return {"version": "0.5.0", "database": "SQLite", "db_size": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0,
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
-            "last_backup": float(db.get_setting("last_backup", "0") or 0) or None}
+            "last_backup": float(db.get_setting("last_backup", "0") or 0) or None, "security": security_info()}
+
+
+def security_info() -> dict:
+    raw = [r["pw"] for r in db.q("SELECT pw FROM users")]
+    return {"passwords": "scrypt (N=32768), pro Passwort eigenes Salz", "passwords_ok": all(p.startswith("s2$") for p in raw),
+            "secrets": "AES-256-GCM", "key_source": crypto.key_source(),
+            "tls": config.TLS, "tls_text": "HTTPS (TLS 1.2 oder neuer), selbst erzeugtes Zertifikat" if config.TLS else "aus (nur hinter eigenem HTTPS-Proxy sinnvoll)",
+            "cookie_secure": config.COOKIE_SECURE, "fingerprint": tls.fingerprint() if config.TLS else None}
+
+
+@router.get("/system/cert")
+def system_cert():
+    cert, _ = tls.paths()
+    if not cert.exists():
+        raise HTTPException(404, "HTTPS ist nicht eingeschaltet.")
+    return FileResponse(cert, media_type="application/x-pem-file", filename="drucker-cloud.pem")
 
 
 @admin.post("/system/backup", status_code=201)

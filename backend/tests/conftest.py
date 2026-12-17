@@ -5,7 +5,7 @@ import pytest
 
 # Muss VOR dem Import der App gesetzt werden.
 _tmp = tempfile.mkdtemp()
-os.environ.update(DATA_DIR=_tmp, ADMIN_PASSWORD="testpasswort", SIM_SPEEDUP="100000", POLL_SECONDS="0.05")
+os.environ.update(TLS="off", DATA_DIR=_tmp, ADMIN_PASSWORD="testpasswort", SIM_SPEEDUP="100000", POLL_SECONDS="0.05")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

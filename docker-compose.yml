@@ -17,6 +17,9 @@ services:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"  # leer = beim ersten Start wird ein Passwort erzeugt
       DRUCKER_CLOUD_AUTH: "${DRUCKER_CLOUD_AUTH:-on}"
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-500}"
+      TLS: "${TLS:-on}"                # HTTPS im Dienst (Standard). "off" nur hinter eigenem HTTPS-Proxy.
+      TLS_NAMES: "${TLS_NAMES:-}"      # optional: weitere Namen/Adressen des Servers für das Zertifikat, kommagetrennt
+      SECRET_KEY: "${SECRET_KEY:-}"    # optional: Hauptschlüssel für gespeicherte Geheimnisse. Leer = Datei data/secret.key
     # Der Container braucht keine Sonderrechte:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
