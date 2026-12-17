@@ -50,7 +50,7 @@ Bei Fehlern `AdapterError("Text für Menschen")` auslösen. Für Netzwerkzugriff
 
 ## Regeln
 
-- Eingebaute Namen (`Moonraker`, `OctoPrint`, `PrusaLink`, `Datei`, `Simulator`, `Anycubic`, `Creality`, `Elegoo`) lassen sich nicht überschreiben.
+- Eingebaute Namen (`Moonraker`, `OctoPrint`, `PrusaLink`, `SDCP`, `Datei`, `Simulator`, `Anycubic`, `Creality`, `Elegoo`) lassen sich nicht überschreiben.
 - Ein kaputtes Plugin verhindert den Start nicht: Es wird übersprungen und der Grund steht im Log.
 - Die Bambu-Sperre gilt weiter, auch für Plugins.
 

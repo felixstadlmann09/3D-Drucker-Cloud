@@ -71,6 +71,8 @@ Das erste Bauen dauert einige Minuten. Das Passwort steht danach auch in `data/E
 2. Vergib einen Namen und wähle die Art (Filament oder Resin).
 3. Wähle die Verbindung:
    - **Klipper (Moonraker)** für Creality K1 Max, Voron und andere Klipper-Drucker. Trage die Adresse des Druckers im Heimnetz ein (der Port 7125 wird automatisch ergänzt).
+   - **Elegoo Neptune 4**: ebenfalls **Klipper (Moonraker)** wählen.
+   - **Elegoo (Netzwerk, SDCP)** für Elegoo Centauri Carbon und andere Drucker mit dem Elegoo-Protokoll SDCP: Adresse des Druckers im Heimnetz eintragen (Port 3030 wird automatisch ergänzt). Gebaut nach der öffentlichen Spezifikation, noch nicht an einem echten Elegoo geprüft. Temperatur, Lüfter und Tempo lassen sich darüber nicht setzen. Die Kamera von SDCP-Druckern ist ein RTSP-Strom, den Browser nicht anzeigen; dafür bei Bedarf eine Kamera-Adresse von Hand eintragen.
    - **OctoPrint**: Adresse und API-Schlüssel von OctoPrint eintragen.
    - **PrusaLink**: Adresse und API-Schlüssel eintragen.
    - **Dateiweg** für Resin-Drucker und Drucker ohne Schnittstelle: Dateien hochladen und am Drucker starten.
