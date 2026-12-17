@@ -248,9 +248,6 @@ async def printer_add(d: PrinterIn):
                  (name, (d.short or name).strip(), d.kind, d.link, d.addr.strip(), d.cam.strip(), crypto.enc(d.api_key), d.bed_x, d.bed_y, d.bed_z, int(d.auto_clear), time.time()))
     items = ([("FEP-Folie prüfen oder tauschen", 80, "care"), ("Resinwanne reinigen", 40, "care"), ("Z-Achse schmieren", 200, "care"),
               ("Belichtungszeit kalibrieren (Testdruck)", 100, "cal"), ("Bauplatte nivellieren", 150, "cal")] if d.kind == "resin" else
-             [("Verbindungen, Achsen und Zahnräder auf Spiel prüfen (Lego-Teile lockern sich)", 40, "care"), ("Zahnräder und Führungen reinigen", 100, "care"),
-              ("Düse prüfen oder tauschen", 300, "care"), ("Maßtest: 20-mm-Würfel drucken und nachmessen", 100, "cal"), ("Druckbett kalibrieren (Z-Offset)", 150, "cal")]
-             if d.link == "Eigenbau" else
              [("Druckplatte gründlich reinigen", 50, "care"), ("Düse prüfen oder tauschen", 300, "care"), ("Druckbett kalibrieren (Z-Offset)", 150, "cal")])
     for n, ev, kind in items:
         db.run("INSERT INTO care(name,printer_id,every,since,last,kind) VALUES(?,?,?,?,?,?)", (n, pid, ev, 0, time.time(), kind))
@@ -866,7 +863,7 @@ def slicer_info(request: Request):
 def system():
     counts = {t: (db.one(f"SELECT COUNT(*) AS n FROM {t}") or {"n": 0})["n"] for t in ("printers", "files", "materials", "history", "queue")}
     used = sum(f.stat().st_size for f in config.FILES_DIR.glob("*") if f.is_file())
-    return {"version": "0.7.0", **db.info(),
+    return {"version": "0.6.0", **db.info(),
             "files_size": used, "counts": counts, "backups": backup.list_backups(),
             "last_backup": float(db.get_setting("last_backup", "0") or 0) or None, "security": security_info()}
 

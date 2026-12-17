@@ -7,7 +7,6 @@ from pathlib import Path
 from .base import Adapter, AdapterError, Status
 from .manual import Manual
 from .moonraker import Moonraker
-from .eigenbau import Eigenbau
 from .octoprint import OctoPrint
 from .prusalink import PrusaLink
 from .sim import Sim
@@ -17,12 +16,12 @@ log = logging.getLogger("drucker-cloud")
 # Bambu Lab fehlt hier mit Absicht (gesperrt, siehe guard.py).
 LINKS = {
     "Moonraker": Moonraker, "OctoPrint": OctoPrint, "PrusaLink": PrusaLink,
-    "Simulator": Sim, "Datei": Manual, "Eigenbau": Eigenbau,
+    "Simulator": Sim, "Datei": Manual,
     # Systeme ohne eigene Schnittstelle laufen über den Dateiweg. Anycubic/Creality-Brücken
     # (kobra-connect, Rinkhals) sprechen Moonraker: dann "Moonraker" wählen.
     "Anycubic": Manual, "Creality": Manual, "Elegoo": Manual,
 }
-LABELS = {"Eigenbau": Eigenbau.label, "Moonraker": "Klipper (Moonraker)", "OctoPrint": "OctoPrint", "PrusaLink": "PrusaLink",
+LABELS = {"Moonraker": "Klipper (Moonraker)", "OctoPrint": "OctoPrint", "PrusaLink": "PrusaLink",
           "Datei": "Nur Dateiweg (ohne Live-Daten)", "Anycubic": "Anycubic (Dateiweg)", "Creality": "Creality (Dateiweg)",
           "Elegoo": "Elegoo (Dateiweg)", "Simulator": "Simulator (zum Ausprobieren)"}
 BUILTIN = set(LINKS)
