@@ -1,5 +1,7 @@
 # Installationsanleitung Drucker-Cloud
 
+Tipp: Wenn du Hilfe beim Installieren willst, öffne [docs/HILFE-FUER-CLAUDE.md](HILFE-FUER-CLAUDE.md) und kopiere den Text in ein Gespräch mit Claude.
+
 Diese Anleitung bringt die Drucker-Cloud auf einen eigenen Server im Heimnetz. Alles läuft lokal, es geht nichts ins Internet. Du wirst nirgends nach Benutzername, Passwort oder IP-Adresse gefragt: Das Passwort erzeugt die Cloud beim ersten Start selbst, Adressen trägst du später in der Oberfläche ein.
 
 ## 1. Was du brauchst
@@ -41,13 +43,6 @@ git clone https://github.com/felixstadlmann09/3D-Drucker-Cloud.git
 cd 3D-Drucker-Cloud
 ```
 *Wechselt in den Projektordner.*
-
-Solange der Pull Request noch nicht in `main` übernommen ist, brauchst du zusätzlich diesen Schritt (danach nicht mehr):
-
-```bash
-git checkout claude/magical-newton-rhv6wk
-```
-*Wechselt auf den Zweig mit dem fertigen Code.*
 
 ## 4. Installieren
 
