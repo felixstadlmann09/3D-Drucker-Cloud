@@ -206,3 +206,141 @@ def test_druckerantwort_hat_file_id(api):
     api.post(f"/v1/printers/{pid}/start", json={"file_id": f["id"]})
     p = [x for x in api.get("/v1/printers").json() if x["id"] == pid][0]
     assert p["file_id"] == f["id"]
+
+
+# ───────────── Produktion ─────────────
+def _fertig(pid, n=80, bis=None):
+    for _ in range(n):
+        time.sleep(0.05)
+        run(service.poll_all())
+        if bis and bis():
+            break
+
+
+def _neuer_sim(api, name, auto=True):
+    return api.post("/v1/printers", json={"name": name, "short": name, "link": "Simulator", "auto_clear": auto}).json()["id"]
+
+
+def _material(api, left=1000):
+    return api.post("/v1/materials", json={"material": "PETG", "brand": "X", "color_name": "Orange", "color": "#F0743A", "total": 1000, "left": left}).json()["id"]
+
+
+def _alles_leeren(api):
+    for b in api.get("/v1/batches").json():
+        api.post(f"/v1/batches/{b['id']}/stop")
+    for p in api.get("/v1/printers").json():
+        if p["live"]["state"] in service.BUSY:
+            api.post(f"/v1/printers/{p['id']}/cancel")
+        run(service.poll_all())
+        api.post(f"/v1/printers/{p['id']}/clear")
+    for b in api.get("/v1/batches").json():
+        api.delete(f"/v1/batches/{b['id']}")
+    for p in api.get("/v1/printers").json():
+        api.delete(f"/v1/printers/{p['id']}")
+    for m in api.get("/v1/materials").json():
+        api.delete(f"/v1/materials/{m['id']}")
+
+
+def test_serie_laeuft_automatisch_bis_zum_ende(api):
+    _alles_leeren(api)
+    pid = _neuer_sim(api, "Farm1")
+    _material(api)
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    r = api.post("/v1/batches", json={"name": "Clips", "qty": 3, "file_ids": [f["id"]]})
+    assert r.status_code == 201 and r.json()["status"] == "draft"
+    bid = r.json()["id"]
+    assert db.one("SELECT COUNT(*) AS n FROM queue")["n"] == 0  # vor dem Start ist nichts eingereiht
+    st = api.post(f"/v1/batches/{bid}/start").json()
+    assert st["queued"] + st["running"] == 3  # der freie Drucker hat schon das erste Teil gestartet
+    _fertig(pid, 400, lambda: api.get("/v1/batches").json()[0]["status"] == "done")
+    b = [x for x in api.get("/v1/batches").json() if x["id"] == bid][0]
+    assert b["done"] == 3 and b["status"] == "done" and b["queued"] == 0
+    assert len([h for h in api.get("/v1/history").json() if h["file_name"] == "Teil.gcode" and h["ok"]]) >= 3
+
+
+def test_serie_ohne_auswurfautomatik_wartet(api):
+    _alles_leeren(api)
+    pid = _neuer_sim(api, "Manuell", auto=False)
+    _material(api)
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    bid = api.post("/v1/batches", json={"name": "S", "qty": 2, "file_ids": [f["id"]]}).json()["id"]
+    api.post(f"/v1/batches/{bid}/start")
+    _fertig(pid, 10)
+    assert service.LIVE[pid]["state"] == "idle"  # startet nicht von selbst: Bett muss erst jemand freigeben
+    assert api.post(f"/v1/printers/{pid}/start-next").status_code == 200
+    _fertig(pid, 80)
+    assert service.LIVE[pid]["state"] == "done"  # wartet jetzt auf "Druckbett ist leer"
+    b = api.get("/v1/batches").json()[0]
+    assert b["done"] == 1 and b["status"] == "running"
+
+
+def test_fehlschlag_wird_nachgedruckt(api):
+    _alles_leeren(api)
+    pid = _neuer_sim(api, "Fehl", auto=False)
+    _material(api)
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    bid = api.post("/v1/batches", json={"name": "F", "qty": 1, "file_ids": [f["id"]]}).json()["id"]
+    api.post(f"/v1/batches/{bid}/start")
+    assert api.post(f"/v1/printers/{pid}/start-next").status_code == 200
+    run(service.poll_all())
+    assert service.LIVE[pid]["state"] in ("printing", "heating")
+    api.post(f"/v1/printers/{pid}/cancel")
+    run(service.poll_all())
+    b = api.get("/v1/batches").json()[0]
+    assert b["failed"] == 1 and b["done"] == 0 and b["queued"] == 1  # neues Exemplar steht schon wieder in der Warteschlange
+
+
+def test_zu_wenig_material_pausiert_serie(api):
+    _alles_leeren(api)
+    pid = _neuer_sim(api, "Knapp")
+    _material(api, left=5)  # Teil braucht 12,5 g
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    bid = api.post("/v1/batches", json={"name": "K", "qty": 2, "file_ids": [f["id"]]}).json()["id"]
+    api.post(f"/v1/batches/{bid}/start")
+    run(service.poll_all())
+    b = api.get("/v1/batches").json()[0]
+    assert b["status"] == "paused" and b["note"]
+    assert service.LIVE[pid]["state"] == "idle"
+
+
+def test_zwei_drucker_teilen_sich_die_serie(api):
+    _alles_leeren(api)
+    a = _neuer_sim(api, "A", auto=False)
+    c = _neuer_sim(api, "B", auto=False)
+    _material(api)
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    bid = api.post("/v1/batches", json={"name": "Z", "qty": 4, "file_ids": [f["id"]]}).json()["id"]
+    api.post(f"/v1/batches/{bid}/start")
+    per = {p: db.one("SELECT COUNT(*) AS n FROM queue WHERE printer_id=?", (p,))["n"] for p in (a, c)}
+    assert per == {a: 2, c: 2}
+    assert api.delete(f"/v1/batches/{bid}").status_code == 200  # nichts läuft: löschen räumt die Warteschlange auf
+    assert db.one("SELECT COUNT(*) AS n FROM queue")["n"] == 0
+
+
+def test_serie_regeln(api):
+    _alles_leeren(api)
+    _neuer_sim(api, "R")
+    f = api.post("/v1/files", files={"file": ("Teil.gcode", GCODE)}).json()
+    assert api.post("/v1/batches", json={"name": "x", "qty": 0, "file_ids": [f["id"]]}).status_code == 422
+    assert api.post("/v1/batches", json={"name": "x", "qty": 1, "file_ids": [99999]}).status_code == 404
+    assert api.post("/v1/batches/12345/start").status_code == 404
+
+
+def test_plugin_wird_geladen_und_bambu_bleibt_gesperrt(api, tmp_path):
+    from app import adapters
+    (tmp_path / "gut.py").write_text(
+        "from app.adapters.base import Adapter, Status\n"
+        "class Gut(Adapter):\n    label='Gut (Plugin)'\n    async def status(self): return Status(state='idle')\n"
+        "ADAPTERS={'Gut':Gut}\n")
+    (tmp_path / "schlecht.py").write_text(
+        "from app.adapters.base import Adapter\nclass B(Adapter): pass\nADAPTERS={'Bambu X1':B}\n")
+    (tmp_path / "ueberschreibt.py").write_text(
+        "from app.adapters.base import Adapter\nclass M(Adapter): pass\nADAPTERS={'Moonraker':M}\n")
+    assert adapters.load_plugins(tmp_path) == ["Gut"]
+    assert "Bambu X1" not in adapters.LINKS and adapters.LINKS["Moonraker"].__name__ == "Moonraker"
+    assert {"name": "Gut", "label": "Gut (Plugin)", "plugin": "gut.py"} in api.get("/v1/links").json()
+    pid = api.post("/v1/printers", json={"name": "Plug", "link": "Gut", "addr": "127.0.0.1"}).json()["id"]
+    assert api.get("/v1/printers").json()[-1]["live"]["state"] == "idle"
+    assert api.post("/v1/printers", json={"name": "Z", "link": "Gibtsnicht"}).status_code == 422
+    api.delete(f"/v1/printers/{pid}")
+    adapters.LINKS.pop("Gut"); adapters.LABELS.pop("Gut"); adapters.PLUGINS.pop("Gut")

@@ -10,7 +10,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS printers(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, short TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'fdm', link TEXT NOT NULL DEFAULT 'Moonraker',
-  addr TEXT NOT NULL DEFAULT '', cam TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '',
+  addr TEXT NOT NULL DEFAULT '', cam TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', auto_clear INTEGER NOT NULL DEFAULT 0,
   hours REAL NOT NULL DEFAULT 0, bed_x REAL NOT NULL DEFAULT 220, bed_y REAL NOT NULL DEFAULT 220,
   bed_z REAL NOT NULL DEFAULT 250, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS files(
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS files(
   size INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'upload', created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS queue(
   id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, printer_id INTEGER NOT NULL,
-  pos INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
+  pos INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, batch_id INTEGER);
 CREATE TABLE IF NOT EXISTS history(
   id INTEGER PRIMARY KEY AUTOINCREMENT, file_name TEXT NOT NULL, printer_id INTEGER,
   printer_name TEXT NOT NULL, started REAL, ended REAL NOT NULL, ok INTEGER NOT NULL,
@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS care(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, printer_id INTEGER NOT NULL,
   every REAL NOT NULL, since REAL NOT NULL DEFAULT 0, last REAL NOT NULL,
   kind TEXT NOT NULL DEFAULT 'care', part_id INTEGER);
+CREATE TABLE IF NOT EXISTS batches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, qty INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'draft', auto INTEGER NOT NULL DEFAULT 0,
+  requeue INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS batch_files(batch_id INTEGER NOT NULL, file_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created REAL NOT NULL);
@@ -59,7 +64,18 @@ def connect() -> sqlite3.Connection:
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.execute("PRAGMA foreign_keys=ON")
         _conn.executescript(SCHEMA)
+        _migrate(_conn)
     return _conn
+
+
+MIGRATIONS = [("printers", "auto_clear", "INTEGER NOT NULL DEFAULT 0"), ("queue", "batch_id", "INTEGER")]
+
+
+def _migrate(c: sqlite3.Connection):
+    """Rüstet Spalten nach, wenn die Datenbank von einer älteren Version stammt."""
+    for table, col, ddl in MIGRATIONS:
+        if col not in [r["name"] for r in c.execute(f"PRAGMA table_info({table})")]:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
 
 def close():

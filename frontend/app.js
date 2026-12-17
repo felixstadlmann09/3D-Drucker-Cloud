@@ -43,6 +43,8 @@ async function load() {
   const v = S.view;
   if (v === 'files' || v === 'home') need.files = '/files';
   if (v === 'queue' || v === 'home') need.queue = '/queue';
+  if (v === 'prod') { need.batches = '/batches'; need.files = '/files'; }
+  if (!S.links) need.links = '/links';
   if (v === 'history') need.history = '/history';
   if (v === 'material') { need.materials = '/materials'; need.dryers = '/dryers'; need.scale = '/scale/last'; }
   if (v === 'care') { need.care = '/care'; need.parts = '/parts'; }
@@ -51,6 +53,7 @@ async function load() {
   if (v === 'printer') { need.files = '/files'; need.temps = `/printers/${S.pid}/temps`; }
   const keys = Object.keys(need), res = await Promise.all(keys.map((k) => api('GET', need[k])));
   keys.forEach((k, i) => (S.d[k] = res[i]));
+  if (S.d.links) { S.links = S.d.links.map((l) => [l.name, l.label + (l.plugin ? ' (Plugin)' : '')]); delete S.d.links; }
 }
 let lastHtml = '', lastKey = '';
 async function refresh(force) {
@@ -62,14 +65,14 @@ async function refresh(force) {
   draw();
 }
 function drawNav() {
-  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf'], ['system', 'System']];
+  const d = S.d, items = [['home', 'Übersicht'], ['files', 'Dateien'], ['slicer', 'Slicer'], ['queue', 'Warteschlange'], ['prod', 'Produktion'], ['material', 'Material'], ['care', 'Wartung'], ['history', 'Verlauf'], ['system', 'System']];
   const due = d.overview ? d.overview.due_care : 0, ql = d.overview ? d.overview.queue_len : 0;
   $('#nav').innerHTML = items.map(([v, l]) => `<button class="n ${S.view === v ? 'on' : ''}" data-a="go" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><span class="grow">${l}</span><span class="cnt">${(v === 'queue' ? ql : v === 'care' ? due : 0) || ''}</span></button>`).join('');
   $('#pnav').innerHTML = (d.printers || []).map((p) => { const st = STATUS[p.live.state] || STATUS.offline; return `<button class="n ${S.view === 'printer' && S.pid === p.id ? 'on' : ''}" data-a="printer" data-id="${p.id}">${dot(st[1])}<span class="grow">${esc(p.short)}</span><span class="cnt">${BUSY.includes(p.live.state) ? Math.floor(p.live.progress * 100) + ' %' : ''}</span></button>`; }).join('') +
     `<button class="n" data-a="padd"><span class="grow">+ Drucker hinzufügen</span></button>`;
   bind($('#nav')); bind($('#pnav'));  // die Seitenleiste wird bei jedem Abruf neu gezeichnet, also neu verdrahten
 }
-const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, material: pgMaterial, care: pgCare, history: pgHistory, system: pgSystem };
+const PAGES = { home: pgHome, printer: pgPrinter, files: pgFiles, slicer: pgSlicer, queue: pgQueue, prod: pgProd, material: pgMaterial, care: pgCare, history: pgHistory, system: pgSystem };
 function draw() {
   const m = $('#main'); if (!S.d.printers) return;
   if (S.view === 'printer' && !pr(S.pid)) { S.view = 'home'; }
@@ -169,6 +172,23 @@ function pgSlicer() {
 function pgQueue() {
   return head('Warteschlange', `<button class="b p" data-a="newjob">Neuer Druck</button>`) + S.d.queue.map((g) => `<section class="card"><div class="ch"><span style="color:var(--ink);font-weight:600">${esc(g.name)}</span><span>${BUSY.includes(g.state) ? esc(nm(g.file || '')) + ', noch ' + dur(g.remaining) : g.state === 'done' ? 'Wartet auf leeres Druckbett' : g.state === 'offline' ? 'Nicht erreichbar' : 'Bereit'}</span></div>
   ${g.items.length ? `<div class="sc"><table class="t" style="min-width:680px"><thead><tr><th>Datei</th><th>Material</th><th>Druckzeit</th><th>Fertig etwa</th><th style="width:210px">Reihenfolge</th></tr></thead><tbody>${g.items.map((q, i) => `<tr><th>${esc(q.name)}</th><td>${esc(q.material)}</td><td>${dur(q.secs)}</td><td>${tm(q.eta)}</td><td><div class="row" style="gap:4px"><button class="b q" aria-label="${esc(q.name)} nach vorne" ${i === 0 ? 'disabled' : ''} data-a="qmove" data-id="${q.id}" data-v="-1">↑</button><button class="b q" aria-label="${esc(q.name)} nach hinten" ${i === g.items.length - 1 ? 'disabled' : ''} data-a="qmove" data-id="${q.id}" data-v="1">↓</button><button class="b q d" data-a="qdel" data-id="${q.id}" aria-label="${esc(q.name)} entfernen">Entfernen</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p class="mute" style="margin:0;padding:12px 16px 18px">Keine wartenden Aufträge.</p>'}</section>`).join('') || '<section class="card pad">Noch kein Drucker angelegt.</section>';
+}
+const BST = { draft: ['Entwurf', '#7A848E'], running: ['Läuft', '#1E8E4E'], paused: ['Pausiert', '#D08700'], stopped: ['Gestoppt', '#C93C37'], done: ['Fertig', '#0B5FD6'] };
+function pgProd() {
+  const bs = S.d.batches;
+  const info = `<section class="card pad"><div style="font-weight:600">So funktioniert die Produktion</div><p class="mute" style="margin:6px 0 0">Lege eine Serie an: welche Datei, wie oft. Mit „Start“ verteilt die Cloud die Stück auf alle freien Drucker der Art und reiht sie ein. Drucker mit <b>Auswurf-Automatik</b> (Bandroboter, Plattenwechsler; im Druckerformular einstellbar) starten das nächste Stück von selbst. Alle anderen warten, bis du das Druckbett leerst und den Druck startest. Fehlgeschlagene Stücke werden nachgedruckt. Reicht das Material nicht, pausiert die Serie.</p></section>`;
+  const rows = bs.map((b) => { const st = BST[b.status] || BST.draft, pct = Math.min(100, b.done / b.qty * 100), btn = (a, l, c = '') => `<button class="b ${c}" data-a="bact" data-id="${b.id}" data-v="${a}">${l}</button>`;
+    const acts = b.status === 'running' ? btn('pause', 'Pause') + btn('redistribute', 'Neu verteilen') + btn('stop', 'Stopp', 'd') : b.status === 'paused' ? btn('resume', 'Fortsetzen', 'p') + btn('stop', 'Stopp', 'd') : b.status === 'done' ? '' : btn('start', 'Start', 'p');
+    return `<tr><th>${esc(b.name)}<div class="mute" style="font-weight:400">${b.files.map((f) => esc(f.name)).join(', ')}</div>${b.note ? `<div style="color:#B3261E;font-weight:400">${esc(b.note)}</div>` : ''}</th><td><div class="col" style="gap:6px"><span>${b.done} von ${b.qty} fertig${b.failed ? ', ' + b.failed + ' fehlgeschlagen' : ''}</span><span aria-hidden="true" style="height:6px;border-radius:3px;background:#DDE1E6;overflow:hidden"><span style="display:block;height:6px;width:${pct}%;background:#1E8E4E"></span></span><span class="mute" style="font-size:13px">${b.running} druckt, ${b.queued} wartet</span></div></td><td><span class="row" style="gap:8px;flex-wrap:nowrap">${dot(st[1])}${st[0]}</span></td><td>${b.status === 'done' ? '–' : dur(b.secs_left) + '<div class="mute" style="font-size:13px">Druckzeit gesamt, ' + b.material_left + ' ' + b.unit + ' Material</div>'}</td><td><div class="row" style="gap:6px">${acts}<button class="b q d" data-a="bdel" data-id="${b.id}" aria-label="${esc(b.name)} löschen">✕</button></div></td></tr>`; }).join('');
+  return head('Produktion', `<button class="b p" data-a="badd">Neue Serie</button>`) + info + `<section class="card"><div class="sc"><table class="t" style="min-width:860px"><thead><tr><th>Serie</th><th style="width:26%">Fortschritt</th><th>Status</th><th>Noch offen</th><th style="width:280px">Aktion</th></tr></thead><tbody>${rows}</tbody></table></div>${bs.length ? '' : '<p class="mute" style="margin:0;padding:12px 16px 18px">Noch keine Serie angelegt.</p>'}</section>`;
+}
+function batchForm() {
+  const fs = S.d.files || [];
+  if (!fs.length) { toast('Lade zuerst unter „Dateien“ eine Datei hoch.', true); return; }
+  modal(`<div><h2>Neue Serie</h2><p>Wähle eine oder mehrere Dateien. Bei mehreren wechseln sie sich ab, je nachdem welcher Drucker zuerst frei wird. Nur Dateien der gleichen Art (Filament oder Resin).</p></div><form id="bf" class="fields" novalidate><label class="wide">Name der Serie<input class="f" name="name" placeholder="z. B. Kabelclips"></label><label>Stückzahl<input class="f" name="qty" type="number" min="1" max="10000" value="10"></label><div class="wide"><div style="margin-bottom:6px">Dateien</div><div class="col" style="gap:6px;max-height:200px;overflow:auto">${fs.map((f) => `<label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" name="f" value="${f.id}" data-k="${f.kind}"> ${esc(f.name)} <span class="mute">${f.kind === 'resin' ? 'Resin' : 'Filament'}, ${dur(f.secs)}</span></label>`).join('')}</div></div><label class="row wide" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" name="requeue" checked> Fehlgeschlagene Stücke nachdrucken</label><label class="row wide" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" name="auto" checked> Nächstes Stück automatisch starten (nur Drucker mit Auswurf-Automatik)</label></form><p id="ferr" role="alert" style="margin:0;color:#B3261E"></p><div class="row" style="justify-content:flex-end"><button class="b" data-a="close">Schließen</button><button class="b p" id="bok">Serie anlegen</button></div>`);
+  $('#bok').onclick = async () => { const f = $('#bf'), ids = [...f.querySelectorAll('input[name=f]:checked')].map((i) => +i.value);
+    if (!f.name.value.trim()) { $('#ferr').textContent = 'Name fehlt noch.'; return; } if (!ids.length) { $('#ferr').textContent = 'Wähle mindestens eine Datei.'; return; }
+    try { await api('POST', '/batches', { name: f.name.value, qty: +f.qty.value || 1, file_ids: ids, requeue: f.requeue.checked, auto: f.auto.checked }); closeModal(); toast('Serie angelegt. Mit „Start“ geht es los.'); await refresh(true); } catch (e) { $('#ferr').textContent = e.message; } };
 }
 function spool(m, left) {
   const fr = Math.max(0, Math.min(1, (left ?? m.left) / Math.max(1, m.total)));
@@ -279,11 +299,11 @@ function form({ title, text, v, fields, yes = 'Speichern', save, del, extra = ''
 }
 const PRESETS = [['Orange', '#F0743A'], ['Rot', '#D64545'], ['Gelb', '#E7B93C'], ['Grün', '#55B88A'], ['Blau', '#4C9BE8'], ['Violett', '#8C7BE0'], ['Weiß', '#D3D9DC'], ['Schwarz', '#2A2E31']];
 function printerForm(p) {
-  const v = p ? { name: p.name, short: p.short, kind: p.kind, link: p.link, addr: p.addr, cam: p.cam, api_key: '' } : { name: '', short: '', kind: 'fdm', link: 'Moonraker', addr: '', cam: '', api_key: '' };
+  const v = p ? { name: p.name, short: p.short, kind: p.kind, link: p.link, addr: p.addr, cam: p.cam, api_key: '', auto_clear: !!p.auto_clear } : { auto_clear: false, name: '', short: '', kind: 'fdm', link: 'Moonraker', addr: '', cam: '', api_key: '' };
   form({ title: p ? 'Drucker bearbeiten' : 'Drucker hinzufügen', text: 'Adresse und Zugangsdaten bleiben auf deinem Server. Bambu-Lab-Drucker sind gesperrt.', v,
-    fields: [{ key: 'name', label: 'Name', need: 1, wide: 1 }, ...(p ? [] : [{ key: 'kind', label: 'Art', wide: 1, opts: [['fdm', 'Filament'], ['resin', 'Resin']] }]), { key: 'link', label: 'Verbindung', wide: 1, opts: LINKS }, { key: 'addr', label: 'Adresse im Heimnetz', hint: 'z. B. drucker.local oder 192.168.x.x' }, { key: 'cam', label: 'Kamera-Adresse', hint: 'optional, sonst automatisch' }, { key: 'api_key', label: 'API-Schlüssel des Druckers', hint: p && p.has_key ? 'gespeichert, leer lassen = behalten' : 'nur wenn der Drucker einen verlangt', wide: 1 }],
+    fields: [{ key: 'name', label: 'Name', need: 1, wide: 1 }, ...(p ? [] : [{ key: 'kind', label: 'Art', wide: 1, opts: [['fdm', 'Filament'], ['resin', 'Resin']] }]), { key: 'link', label: 'Verbindung', wide: 1, opts: S.links || LINKS }, { key: 'auto_clear', label: 'Auswurf-Automatik (Bandroboter, Plattenwechsler): nächster Druck startet ohne Bestätigung', wide: 1, opts: [['false', 'Nein, Bett wird von Hand geleert'], ['true', 'Ja, vorhanden']] }, { key: 'addr', label: 'Adresse im Heimnetz', hint: 'z. B. drucker.local oder 192.168.x.x' }, { key: 'cam', label: 'Kamera-Adresse', hint: 'optional, sonst automatisch' }, { key: 'api_key', label: 'API-Schlüssel des Druckers', hint: p && p.has_key ? 'gespeichert, leer lassen = behalten' : 'nur wenn der Drucker einen verlangt', wide: 1 }],
     yes: p ? 'Speichern' : 'Hinzufügen',
-    save: async (x) => { const body = { name: x.name, short: x.short || x.name, kind: x.kind, link: x.link, addr: x.addr, cam: x.cam, api_key: x.api_key }; if (p) await api('PUT', '/printers/' + p.id, body); else { const n = await api('POST', '/printers', body); S.view = 'printer'; S.pid = n.id; } toast('Gespeichert'); },
+    save: async (x) => { const body = { name: x.name, short: x.short || x.name, kind: x.kind, link: x.link, addr: x.addr, cam: x.cam, api_key: x.api_key, auto_clear: x.auto_clear === true || x.auto_clear === 'true' }; if (p) await api('PUT', '/printers/' + p.id, body); else { const n = await api('POST', '/printers', body); S.view = 'printer'; S.pid = n.id; } toast('Gespeichert'); },
     del: p ? async () => { await api('DELETE', '/printers/' + p.id); S.view = 'home'; toast(p.short + ' entfernt'); } : null });
 }
 function matForm(m) {
@@ -340,6 +360,8 @@ const A = {
   clear: (d) => act(() => api('POST', `/printers/${d.id}/clear`)),
   startnext: (d) => act(() => api('POST', `/printers/${d.id}/start-next`), 'Druck gestartet'),
   pickfile: (d) => { S.view = 'files'; S.filter = String(d.id); refresh(true); },
+  badd: batchForm, bact: (d) => act(() => api('POST', `/batches/${d.id}/${d.v}`), d.v === 'start' ? 'Serie gestartet' : ''),
+  bdel: (d) => confirmBox('Serie löschen?', 'Die wartenden Stücke dieser Serie werden aus der Warteschlange entfernt. Der Verlauf bleibt.', 'Löschen', () => act(() => api('DELETE', '/batches/' + d.id), 'Serie gelöscht')),
   newjob: (d) => { S.view = 'files'; S.filter = d.id ? String(d.id) : 'all'; S.q = ''; refresh(true); },
   temp: (d) => act(() => api('POST', `/printers/${d.id}/temps`, { [d.k]: +d.t })),
   speed: (d, el) => act(() => api('POST', `/printers/${d.id}/speed`, { value: +el.value })),

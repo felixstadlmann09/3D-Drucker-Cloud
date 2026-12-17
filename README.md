@@ -20,6 +20,8 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 - **3D-Ansicht und Kamera:** Jede Druckerkarte zeigt wahlweise das Objekt in 3D (es wächst Schicht für Schicht, die Düse läuft mit) oder die Kameraansicht mit Druckkopf im Bauraum. Auf der Druckerseite gibt es einen Schichtregler, Drehen per Maus und die echte Live-Kamera, sobald der Drucker eine liefert.
 - **Dateien:** G-Code und Resin-Dateien hochladen, Zeit, Gewicht und Material werden aus dem G-Code gelesen. Eine Datei gehört zu dem Drucker, für den sie geslict wurde.
 - **Warteschlange:** Aufträge pro Drucker, Reihenfolge ändern, voraussichtliche Startzeit. Ein Druck startet nie von selbst auf einem vollen Druckbett.
+- **Produktion (Serien):** Stückzahl festlegen, auf „Start“ drücken, die Cloud verteilt die Teile auf alle Drucker, druckt Fehlschläge nach und pausiert bei zu wenig Material. Mit **Auswurf-Automatik** (Bandroboter, Plattenwechsler) läuft die Serie ohne Eingreifen durch. Ohne sie wartet jeder Drucker, bis das Druckbett geleert wurde.
+- **Plugins für weitere Drucker-Systeme:** eigene Adapter als Python-Datei in `data/plugins/` ablegen, siehe [docs/ADAPTER.md](docs/ADAPTER.md).
 - **Material:** Filament und Resin mit Hersteller, Farbe, Restmenge und Lagerort (Drucker, Trockner, Lager). Prüfung, ob das Material für einen Druck reicht.
 - **Waage:** Restmenge per Wägezelle (ESP32), Umrechnung Resin 1,1 g pro ml.
 - **Trockner, Ersatzteile, Wartung, Kalibrierung:** Aufgaben nach Druckstunden, Hinweise bei knappem Vorrat.
@@ -52,6 +54,7 @@ Läuft komplett auf deinem eigenen Server. Nichts geht ins Internet.
 | Resin-Drucker, Anycubic, Creality, Elegoo (ohne Schnittstelle) | Dateiweg | fertig |
 | Anycubic Kobra S1 | nur mit Moonraker-Brücke (kobra-connect, Rinkhals) | muss am echten Drucker geprüft werden |
 | Simulator | zum Ausprobieren ohne Drucker | fertig |
+| Repetier-Server, Duet/RepRapFirmware | als Plugin ([Anleitung](docs/ADAPTER.md)) | noch nicht gebaut, Issues vorhanden |
 | **Bambu Lab** | **bewusst gesperrt** | wird nie angebunden |
 
 ## 🚀 Installation
